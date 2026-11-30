@@ -1210,11 +1210,22 @@ def _receptoras_por_local(src: Path | None = None) -> dict:
 # "inclusive de terceiros". Em OUTROS/SOCIO (onde estão hoje) não conta, nem embrião
 # ou receptora de terceiro — esses moram em outras listas.
 LOCAIS_TERCEIRO_CONTA = ("FAZENDA PAO GRANDE", "ARRENDAMENTO CESAR FURTADO")
+# Fora, mesmo na fazenda/arrendamento (Arthur, 30/11/2026), olhando jan/2024:
+#  - linha DUPLICADA: "HORAH DA PAO GRANDE 2", OBS "CONSTA DUAS VEZES NO PLANTEL -
+#    ZERADA 1X" — a HORAH já está no roster. Pela OBS, ou pelo nome com número no fim
+#    cujo nome sem o número já foi contado;
+#  - quem SAIU: JAGUNCO DA CATIMBA, LOCAL ARRENDAMENTO e OBS "DOADO PARA O MU...". O
+#    LOCAL envelhece (MOVIMENTAÇÕES manda nele); doado/devolvido na OBS ou CONDIÇÃO
+#    ATUAL = SAIU DO HARAS dizem que o animal não está aqui.
+RX_TERCEIRO_DUPLICADO = re.compile(r"DUAS VEZES|DUPLICAD|REPETID")
+RX_TERCEIRO_SAIU = re.compile(r"\bDOAD[OA]\b|\bDOACAO\b|DEVOLVID|SAIU DO HARAS")
 
 
-def terceiros_que_contam(descartadas: list) -> list:
+def terceiros_que_contam(descartadas: list, contados=()) -> list:
     """Linhas DE TERCEIRO que o roster descartou por status e que entram no headcount.
+    `contados`: nomes (normalizados) que o roster já conta, pra pegar a duplicada.
     Uma função só para a contagem (headcount_de) e a auditoria (excel_headcount)."""
+    contados = set(contados or ())
     out, vistos = [], set()
     for d in descartadas or []:
         if d.get("motivo") != "status fora do plantel" or _norm(d.get("status")) != "DE TERCEIRO":
@@ -1222,8 +1233,14 @@ def terceiros_que_contam(descartadas: list) -> list:
         if (_norm(d.get("local")) not in LOCAIS_TERCEIRO_CONTA
                 or _norm(d.get("categoria")) in CATEGORIAS_FORA_DO_HEADCOUNT):
             continue
+        obs = _norm(d.get("obs"))
+        if RX_TERCEIRO_DUPLICADO.search(obs):
+            continue
+        if _norm(d.get("condicao")) == CONDICAO_SAIU or RX_TERCEIRO_SAIU.search(obs):
+            continue
         k = _norm(_sem_cotista(d.get("nome") or ""))
-        if k in vistos:
+        base = re.sub(r"\s+\d+$", "", k)
+        if k in vistos or (base != k and (base in contados or base in vistos)):
             continue
         vistos.add(k)
         out.append(d)
@@ -1259,7 +1276,7 @@ def headcount_de(plantel_src: Path | None = None,
             continue
         animais[local] = animais.get(local, 0) + 1
     # doadora DE TERCEIRO na fazenda/arrendamento (ver LOCAIS_TERCEIRO_CONTA)
-    for d in terceiros_que_contam(roster["descartadas"]):
+    for d in terceiros_que_contam(roster["descartadas"], {_norm(l["nome"]) for l in roster["linhas"]}):
         local = _norm(d["local"])
         animais[local] = animais.get(local, 0) + 1
 

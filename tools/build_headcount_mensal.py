@@ -137,7 +137,8 @@ def soma_terceiros(chave: str, reg: dict) -> int:
     if src is None:
         raise FileNotFoundError(f"fechamento de {chave} ({reg.get('plantel')}) não encontrado")
     fim = date(ano + m // 12, m % 12 + 1, 1) - timedelta(days=1)
-    terc = terceiros_que_contam(_plantel_por_status(src, fim)["descartadas"])
+    pp = _plantel_por_status(src, fim)
+    terc = terceiros_que_contam(pp["descartadas"], {_norm(l["nome"]) for l in pp["linhas"]})
     por = {}
     for d in terc:
         rot = HEADCOUNT_BUCKETS[_norm(d["local"])][0]

@@ -81,7 +81,8 @@ def monta(fim: date) -> Workbook:
         ws.append([n, l.get("nome"), l.get("mae"), l.get("pai"), "ANIMAL",
                    l.get("categoria"), l.get("status_plantel"), l.get("local"), rot])
     # doadora DE TERCEIRO na fazenda/arrendamento: a mesma regra do headcount_de
-    terceiros = R.terceiros_que_contam(plantel.get("descartadas"))
+    terceiros = R.terceiros_que_contam(plantel.get("descartadas"),
+                                       {R._norm(l.get("nome")) for l in plantel["linhas"]})
     for d in terceiros:
         rot = R.HEADCOUNT_BUCKETS[R._norm(d.get("local"))][0]
         n += 1
