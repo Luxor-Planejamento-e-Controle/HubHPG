@@ -1230,7 +1230,8 @@ def terceiros_que_contam(descartadas: list, contados=()) -> list:
     for d in descartadas or []:
         if d.get("motivo") != "status fora do plantel" or _norm(d.get("status")) != "DE TERCEIRO":
             continue
-        if (_norm(d.get("local")) not in LOCAIS_TERCEIRO_CONTA
+        loc = _norm(d.get("local"))
+        if ((loc not in LOCAIS_TERCEIRO_CONTA and not loc.startswith("ARRENDAMENTO"))
                 or _norm(d.get("categoria")) in CATEGORIAS_FORA_DO_HEADCOUNT):
             continue
         obs = _norm(d.get("obs"))
@@ -1247,15 +1248,29 @@ def terceiros_que_contam(descartadas: list, contados=()) -> list:
     return out
 
 
+def _bucket_do_local(local: str):
+    """(rótulo, chave) do bucket do LOCAL, ou None. Arrendamento de outra época
+    (ARRENDAMENTO FAZENDA SANTO ONOFRE, 2022–2023) é o mesmo bucket de hoje."""
+    if local in HEADCOUNT_BUCKETS:
+        return HEADCOUNT_BUCKETS[local]
+    if local.startswith("ARRENDAMENTO"):
+        return HEADCOUNT_BUCKETS["ARRENDAMENTO CESAR FURTADO"]
+    return None
+
+
 def headcount_de(plantel_src: Path | None = None,
                  receptoras_src: Path | None = None,
-                 quando: date | None = None) -> tuple[dict, list[str]]:
+                 quando: date | None = None,
+                 receptoras: dict | None = None) -> tuple[dict, list[str]]:
     """Headcount por bucket a partir de UM par de arquivos (roster + receptoras).
 
     Separado de `build_headcount` porque o comitê precisa do mesmo número para um
     mês PASSADO — e reimplementar a contagem lá seria ter duas versões da regra
     (é a mesma razão pela qual tools/excel_headcount.py chama estas funções em
     vez de refazer os filtros). Sem argumento, é o estado de hoje.
+
+    `receptoras` ({LOCAL: n}) substitui a leitura do arquivo de receptoras: antes de
+    set/2023 ele não existia (ver build_headcount_mensal._receptoras_antigas).
 
     Devolve (headcount, LOCAIS desconhecidos fora da contagem)."""
     # 1) animais por LOCAL, do MESMO roster que o resto do fechamento usa.
@@ -1281,21 +1296,27 @@ def headcount_de(plantel_src: Path | None = None,
         animais[local] = animais.get(local, 0) + 1
 
     # 2) receptoras: contadas da fonte de receptoras
-    receptoras = _receptoras_por_local(receptoras_src)
+    if receptoras is None:
+        receptoras = _receptoras_por_local(receptoras_src)
 
     # 3) monta os buckets. LOCAL fora da contagem é ignorado; LOCAL desconhecido
     #    também não entra (a CONTAGEM não o teria), mas vira aviso — assim um
     #    local novo no roster aparece pra alguém decidir, em vez de sumir calado.
+    #    Dois LOCAIS podem cair no mesmo bucket (arrendamento antigo): soma.
     detalhe, chaves, fora = {}, {}, {}
     for local in sorted(set(animais) | set(receptoras)):
         a = animais.get(local, 0)
         rc = receptoras.get(local, 0)
-        if local in HEADCOUNT_LOCAIS_FORA or local not in HEADCOUNT_BUCKETS:
+        bucket = None if local in HEADCOUNT_LOCAIS_FORA else _bucket_do_local(local)
+        if bucket is None:
             fora[local] = a + rc
             continue
-        rotulo, chave = HEADCOUNT_BUCKETS[local]
-        detalhe[rotulo] = {"animais": a, "receptoras": rc, "total": a + rc}
-        chaves[chave] = a + rc
+        rotulo, chave = bucket
+        d = detalhe.setdefault(rotulo, {"animais": 0, "receptoras": 0, "total": 0})
+        d["animais"] += a
+        d["receptoras"] += rc
+        d["total"] += a + rc
+        chaves[chave] = chaves.get(chave, 0) + a + rc
 
     total = sum(v["total"] for v in detalhe.values())
     detalhe["TOTAL GERAL"] = {
@@ -2010,7 +2031,15 @@ def _plantel_por_status(src: Path | None = None, quando: date | None = None) -> 
     overrides = _overrides_validos(quando)
     vistos, linhas, descartadas = {}, [], []
     fora = {"status": 0, "categoria": 0, "duplicado": 0}
+    marca = False
     for i, r in enumerate(ws.iter_rows(values_only=True), start=1):
+        # Até fev/2023 o fechamento tinha a coluna MARCA entre SUFIXO e NOME; sem ela
+        # o layout é o de hoje, então a linha perde a coluna e segue igual. Sem isso
+        # 2022 contava 0 animais (a série do comitê foi estendida em 30/11/2026).
+        if i == L["linha1"] - 1:
+            marca = len(r) > 3 and _norm(r[3]) == "MARCA"
+        if marca:
+            r = r[:3] + r[4:]
         if i < L["linha1"] or r[L["nome"]] is None:
             continue
         nome = _s(r[L["nome"]])

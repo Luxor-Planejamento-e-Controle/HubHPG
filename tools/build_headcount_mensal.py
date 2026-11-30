@@ -135,7 +135,7 @@ def soma_terceiros(chave: str, reg: dict) -> int:
     entra o que a regra nova acrescenta — BABEL, DENGOSA, CAMORRA e BEGONIA na
     fazenda, ago/25 a mar/26. Devolve quantos somou; marca o mês para não somar
     duas vezes."""
-    from PGSemanalReport import HEADCOUNT_BUCKETS, _norm, _plantel_por_status, terceiros_que_contam
+    from PGSemanalReport import _bucket_do_local, _norm, _plantel_por_status, terceiros_que_contam
     ano, m = map(int, chave.split("-"))
     src = _arquivo(reg.get("plantel") or "")
     if src is None:
@@ -148,7 +148,7 @@ def soma_terceiros(chave: str, reg: dict) -> int:
     terc = terceiros_que_contam(pp["descartadas"], {_norm(l["nome"]) for l in pp["linhas"]})
     por = {}
     for d in terc:
-        rot = HEADCOUNT_BUCKETS[_norm(d["local"])][0]
+        rot = _bucket_do_local(_norm(d["local"]))[0]
         por[rot] = por.get(rot, 0) + 1
     locais = reg.setdefault("locais", {})
     # soma de uma regra anterior: desfaz antes de somar de novo

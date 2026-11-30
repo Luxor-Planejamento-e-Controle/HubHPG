@@ -84,7 +84,7 @@ def monta(fim: date) -> Workbook:
     terceiros = R.terceiros_que_contam(plantel.get("descartadas"),
                                        {R._norm(l.get("nome")) for l in plantel["linhas"]})
     for d in terceiros:
-        rot = R.HEADCOUNT_BUCKETS[R._norm(d.get("local"))][0]
+        rot = R._bucket_do_local(R._norm(d.get("local")))[0]
         n += 1
         por_bucket[rot] = por_bucket.get(rot, 0) + 1
         ws.append([n, d.get("nome"), None, None, "ANIMAL", d.get("categoria"),
