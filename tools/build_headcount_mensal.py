@@ -39,10 +39,12 @@ ORDEM = ("FAZENDA", "ARRENDAMENTO", "CTE", "CENTRAL", "SOCIO")
 
 
 # Primeiro mês da série. Até jan/2024 o fechamento não traz o mês no nome do
-# arquivo (`..._PAO_GRANDE_.xlsx`); ver _fechamento_sem_rotulo.
+# arquivo (`..._PAO_GRANDE_.xlsx`); ver _fechamento_sem_rotulo. Era jan/2024; foi a
+# jan/2022 em 30/11/2026 para o plantel médio de 2022 e 2023 nos slides de orçado ×
+# realizado por ano do comitê (receptoras antigas: _receptoras_antigas).
 # Na Azure o espelho do Drive só tem as duas últimas estações: os meses antigos
 # entram uma vez pelo notebook (--publicar) e ficam fixos no bucket.
-INICIO = (2024, 1)
+INICIO = (2022, 1)
 
 
 def _meses(hoje: date):
@@ -79,6 +81,13 @@ def _receptoras_para(src: Path):
     return max(cands)[2] if cands else None
 
 
+# O nome do fechamento sem mês mudou de grafia: '220208_CONTROLE DE PLANTEL_PAO
+# GRANDE.xlsx' (início de 2022), '220310_CONTROLE_DE_PLANTEL_PAO_GRANDE.xlsx',
+# '220607_..._PAO_GRANDE_.xlsx'. Só o nome LIMPO vale: as cópias '_validado',
+# '_PBI', 'REAVALIAÇÃO - PARA EDUARDO', '_2' ficam fora.
+RX_FECHAMENTO_SEM_ROTULO = re.compile(r"^\d{6}_CONTROLE[ _]DE[ _]PLANTEL[ _]PAO[ _]GRANDE[ _]*\.xlsx$", re.I)
+
+
 def _fechamento_sem_rotulo(ano: int, m: int):
     """Até jan/2024 o haras salvava o fechamento sem o mês no nome
     ('240206_CONTROLE_DE_PLANTEL_PAO_GRANDE_.xlsx'), e `_fechamento_do_mes` só acha
@@ -87,8 +96,65 @@ def _fechamento_sem_rotulo(ano: int, m: int):
     import build_comite as bc
     a2, m2 = (ano + 1, 1) if m == 12 else (ano, m + 1)
     cands = [f for d in bc._estacao_dirs()
-             for f in d.glob(f"{a2 % 100:02d}{m2:02d}??_CONTROLE_DE_PLANTEL_PAO_GRANDE_.xlsx")]
+             for f in d.glob(f"{a2 % 100:02d}{m2:02d}??_CONTROLE*PLANTEL*.xlsx")
+             if RX_FECHAMENTO_SEM_ROTULO.match(f.name)]
     return min(cands, key=lambda f: f.name) if cands else None
+
+
+def _receptoras_antigas(src: Path) -> tuple[dict, str]:
+    """Receptoras de um fechamento anterior ao `PLANTEL ARRENDAMENTOS E RECEPTORAS`
+    (que começa em set/2023): ({LOCAL: n}, fonte).
+
+    - abr–ago/2023: `PLANTEL DE RECEPTORAS PAO GRANDE.xlsx` (aba RECEPTORAS, colunas
+      RECEPTORA/STATUS/LOCAL), o de prefixo mais recente até o do fechamento;
+    - antes disso: a aba RECEPTORAS do próprio fechamento, que até mar/2023 era
+      mantida mês a mês (174 → 191 → 206 em jun/set/dez de 2022) — depois congelou.
+    Conta como hoje: prenha ou vazia (e STATUS PLANTEL = PLANTEL na aba antiga), na
+    fazenda ou num arrendamento. O LOCAL da fazenda vem 'PAO GRANDE' ou 'FAZENDA PAO
+    GRANDE'; o do arrendamento, o nome de cada época (SANTO ONOFRE em 2022)."""
+    import openpyxl
+    import build_comite as bc
+    from PGSemanalReport import _norm
+    limite = bc.RE_PREFIXO_DATA.match(src.name).group(1)
+    cands = []
+    for d in bc._estacao_dirs():
+        for f in d.glob("*PLANTEL DE RECEPTORAS PAO GRANDE*.xlsx"):
+            mm = bc.RE_PREFIXO_DATA.match(f.name)
+            if not f.name.startswith("~$") and mm and mm.group(1) <= limite:
+                cands.append((mm.group(1), f.name, f))
+    arquivo, aba, linha_cab = (max(cands)[2], "RECEPTORAS", None) if cands else (src, None, None)
+
+    def local_do(v):
+        loc = _norm(v)
+        if loc in ("PAO GRANDE", "FAZENDA PAO GRANDE"):
+            return "FAZENDA PAO GRANDE"
+        return loc if loc.startswith("ARRENDAMENTO") else None
+
+    out: dict = {}
+    wb = openpyxl.load_workbook(arquivo, read_only=True, data_only=True)
+    try:
+        ws = wb[aba] if aba else next(wb[n] for n in wb.sheetnames if _norm(n) == "RECEPTORAS")
+        col = None
+        for r in ws.iter_rows(values_only=True):
+            cab = [_norm(c) for c in r]
+            if col is None:
+                if "LOCAL" in cab and "STATUS" in cab:
+                    col = {"local": cab.index("LOCAL"), "status": cab.index("STATUS"),
+                           "plantel": cab.index("STATUS PLANTEL") if "STATUS PLANTEL" in cab else None}
+                continue
+            if len(r) <= max(col["local"], col["status"]):
+                continue
+            st = _norm(r[col["status"]])
+            if not (st.startswith("PRENHA") or st.startswith("VAZIA")):
+                continue
+            if col["plantel"] is not None and _norm(r[col["plantel"]]) != "PLANTEL":
+                continue
+            loc = local_do(r[col["local"]])
+            if loc:
+                out[loc] = out.get(loc, 0) + 1
+    finally:
+        wb.close()
+    return out, (arquivo.name if aba else f"{src.name} (aba RECEPTORAS)")
 
 
 def conta(ano: int, m: int) -> dict | None:
@@ -100,12 +166,16 @@ def conta(ano: int, m: int) -> dict | None:
         return None
     rec = _receptoras_para(src)
     fim = date(ano + m // 12, m % 12 + 1, 1) - timedelta(days=1)
-    hc, _ = headcount_de(src, rec, fim)
+    # Sem o arquivo de receptoras (antes de set/2023), as receptoras vêm das fontes
+    # antigas — nunca do arquivo mais recente, que é o que headcount_de leria com None
+    # (era assim que 2022 saía com as receptoras de hoje).
+    antigas, fonte_rec = _receptoras_antigas(src) if rec is None else (None, rec.name)
+    hc, _ = headcount_de(src, rec, fim, receptoras=antigas)
     det = {k: v for k, v in (hc.get("detalhe") or {}).items() if k != "TOTAL GERAL"}
     locais = {k: {"animais": int(det[k]["animais"]), "receptoras": int(det[k]["receptoras"])}
               for k in [*ORDEM, *sorted(set(det) - set(ORDEM))] if k in det}
     # headcount_de já conta DE TERCEIRO na fazenda/arrendamento (30/11/2026)
-    return {"locais": locais, "plantel": src.name, "receptoras": rec.name if rec else None,
+    return {"locais": locais, "plantel": src.name, "receptoras": fonte_rec,
             "terceiros_incluidos": TERCEIROS_REGRA, "terceiros_por": "conta"}
 
 
