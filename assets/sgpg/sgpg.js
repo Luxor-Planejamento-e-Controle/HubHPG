@@ -684,8 +684,11 @@ window.addEventListener('beforeunload', ev => {
   if (telaMudou()) { ev.preventDefault(); ev.returnValue = ''; }
 });
 
-/* ---- início ---- */
-(async function () {
+/* ---- início ----
+   Espera o DOMContentLoaded: os módulos de arquivo próprio (hospedagens.js) se registram
+   em MODULOS quando o script deles roda, DEPOIS deste. No painel Casa não há busca de
+   exposições pra atrasar o primeiro render, e ele saía sem o módulo. */
+document.addEventListener('DOMContentLoaded', async function () {
   if (!cliente()) {
     $('painel').innerHTML = '<div class="vazio">Abra o SGPG pelo hub: a sessão vem de lá.</div>';
     return;
@@ -697,4 +700,4 @@ window.addEventListener('beforeunload', ev => {
   } catch (err) {
     $('painel').innerHTML = `<div class="vazio">Não foi possível carregar: ${esc(err.message || err)}</div>`;
   }
-})();
+});

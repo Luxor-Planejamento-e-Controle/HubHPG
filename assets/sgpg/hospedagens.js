@@ -548,7 +548,8 @@ function qRenderTela() {
         <button type="button" class="bt" data-acao="h-q-move" data-id="${q.id}" data-v="-1" ${i ? '' : 'disabled'} title="Subir" aria-label="Subir">↑</button>
         <button type="button" class="bt" data-acao="h-q-move" data-id="${q.id}" data-v="1" ${i < QUARTOS.length - 1 ? '' : 'disabled'} title="Descer" aria-label="Descer">↓</button>
         <button type="button" class="bt" data-acao="h-q-ativo" data-id="${q.id}">${q.ativo ? 'Desativar' : 'Reativar'}</button>
-        ${usados.has(q.id) ? '' : `<button type="button" class="bt perigo" data-acao="h-q-excluir" data-id="${q.id}">Excluir</button>`}
+        ${usados.has(q.id) ? '<span class="q-uso" title="Tem hospedagem registrada: desative em vez de excluir">em uso</span>'
+          : `<button type="button" class="bt perigo" data-acao="h-q-excluir" data-id="${q.id}">Excluir</button>`}
       </span>
     </div>`).join('');
   el.innerHTML = `<div class="tela-cab">
