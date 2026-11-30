@@ -21,7 +21,11 @@ const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julh
                'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const ABR = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
 // Módulo novo entra aqui e ganha uma função de render em RENDER_MODULO.
-const MODULOS = [{id: 'exposicoes', titulo: 'Exposições e premiações'}];
+// `painel` = em qual painel do hub ele aparece (30/11/2026): o SGPG virou a pasta SGPG
+// com dois painéis, Haras e Casa, e o hub abre esta página com ?painel=haras|casa.
+const MODULOS = [{id: 'exposicoes', titulo: 'Exposições e premiações', painel: 'haras'}];
+const PAINEL = new URLSearchParams(location.search).get('painel') === 'casa' ? 'casa' : 'haras';
+const modulosDoPainel = () => MODULOS.filter(m => m.painel === PAINEL);
 
 const hub = () => { try { return window.parent.HUB || null; } catch (e) { return null; } };
 const cliente = () => { const h = hub(); return h && h.sb; };
@@ -34,7 +38,7 @@ const lembra = (k, v) => { try { localStorage.setItem('sgpg.' + k, v); } catch (
 const lembrado = k => { try { return localStorage.getItem('sgpg.' + k); } catch (e) { return null; } };
 
 let EXPOS = [], PREM = [], ANIMAL = new Map(), PLANTEL = [], souEditor = false;
-let modulo = MODULOS[0].id;
+let modulo = null;                                // o primeiro do painel, no 1º render
 let visao = lembrado('visao') === 'animal' ? 'animal' : 'expo';
 let filtro = {ano: String(new Date().getFullYear()), busca: ''};
 let selExpo = null, selAnimal = null;             // selAnimal é a chave do grupo do animal
@@ -384,7 +388,9 @@ async function excluir() {
 
 /* ---- sistema: abas dos módulos ---- */
 function render() {
-  $('abas').innerHTML = MODULOS.map(m =>
+  const mods = modulosDoPainel();
+  if (!mods.some(m => m.id === modulo)) modulo = mods[0].id;
+  $('abas').innerHTML = mods.map(m =>
     `<button type="button" class="${m.id === modulo ? 'on' : ''}" data-acao="modulo" data-v="${m.id}">${esc(m.titulo)}</button>`).join('');
   const locais = [...new Set(EXPOS.map(e => e.local).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   $('listas').innerHTML = `<datalist id="lista-locais">${locais.map(l => `<option value="${esc(l)}">`).join('')}</datalist>`;
@@ -685,7 +691,8 @@ window.addEventListener('beforeunload', ev => {
     return;
   }
   try {
-    await Promise.all([checaEditor(), carrega()]);
+    // exposições, prêmios e plantel são só do painel Haras
+    await Promise.all([checaEditor(), PAINEL === 'haras' ? carrega() : null]);
     render();
   } catch (err) {
     $('painel').innerHTML = `<div class="vazio">Não foi possível carregar: ${esc(err.message || err)}</div>`;

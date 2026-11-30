@@ -30,15 +30,21 @@ const ROUTES = [
    render:renderPlantel},
   {id:'gastos', title:'Gastos', sub:'Orçado × realizado por natureza — Haras Pao Grande',
    icon:'gastos', render:renderGastos},
-  {id:'sgpg', nav:'SGPG', title:'SGPG — Sistema de Gestão Pao Grande',
-   sub:'Exposições e premiações', icon:'sgpg', render:renderSgpg},
+  /* SGPG em dois painéis (30/11/2026), na pasta SGPG: Haras e Casa. Os dois usam a
+     MESMA permissão da aba 'sgpg' (`acesso`) — quem via o SGPG vê os dois, e as policies
+     das tabelas sgpg_* seguem em hub_can('sgpg'). O id 'sgpg' continua sendo o do Haras
+     para o link antigo (#/sgpg) abrir no mesmo lugar. */
+  {id:'sgpg', nav:'Haras', title:'SGPG — Haras',
+   sub:'Exposições e premiações', icon:'sgpg', render:el=>renderSgpg(el,'haras')},
+  {id:'sgpg_casa', acesso:'sgpg', nav:'Casa', title:'SGPG — Casa',
+   sub:'Hospedagens na Casa da Fazenda', icon:'home', render:el=>renderSgpg(el,'casa')},
   {id:'gastos_casa', nav:'Gastos Casa', title:'Gastos — Casa',
    sub:'Orçado × realizado por natureza — Casa da Fazenda Pao Grande', icon:'gastos',
    render:renderGastosCasa},
 ];
 function allowed(){
   const ok=(window.HUB&&window.HUB.dashboards)||[];
-  return ROUTES.filter(r=>!r.id||ok.includes(r.id));
+  return ROUTES.filter(r=>!r.id||ok.includes(r.acesso||r.id));
 }
 const byId = id => allowed().find(r=>r.id===id) || ROUTES[0];
 
@@ -50,7 +56,8 @@ const byId = id => allowed().find(r=>r.id===id) || ROUTES[0];
    soltas em ordem alfabética; pastas em ordem alfabética, com as abas de dentro também. */
 const MENU = [
   '',
-  {pasta:'haras', titulo:'Rotinas Haras', itens:['semanal','comite','sgpg']},
+  {pasta:'haras', titulo:'Rotinas Haras', itens:['semanal','comite']},
+  {pasta:'sgpg', titulo:'SGPG', itens:['sgpg','sgpg_casa']},
   {pasta:'gastos', titulo:'Controles de gastos', itens:['gastos','gastos_casa']},
   'plantel',
 ];
@@ -367,12 +374,13 @@ function renderPlantel(el){
 
 /* ---- SGPG ----
    O sistema da Pao Grande, módulo a módulo (sgpg.html). Iframe pela mesma razão
-   do plantel: abas e estado próprios, e a sessão vem de window.parent.HUB. */
-function renderSgpg(el){
+   do plantel: abas e estado próprios, e a sessão vem de window.parent.HUB.
+   `painel` escolhe os módulos: haras (exposições) ou casa (hospedagens). */
+function renderSgpg(el, painel){
   el.classList.add('flush');
   const f=document.createElement('iframe');
-  f.className='embed'; f.title='SGPG';
-  f.src='sgpg.html';
+  f.className='embed'; f.title=painel==='casa'?'SGPG — Casa':'SGPG — Haras';
+  f.src='sgpg.html?painel='+painel;
   el.appendChild(f);
 }
 
