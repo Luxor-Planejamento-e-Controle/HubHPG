@@ -3803,7 +3803,9 @@ def _hc_fazenda_arrendamento(a: int, k: int) -> int | None:
     if reg is None:
         try:
             import build_headcount_mensal as bh
-            reg = bh.conta(a, k)
+            # antes do início da série não se conta: é onde o nome do fechamento
+            # deixa de dizer o mês (ver build_headcount_mensal.INICIO)
+            reg = bh.conta(a, k) if (a, k) >= bh.INICIO else None
         except Exception as exc:
             print(f"  [plantel médio] {a}-{k:02d} sem contagem ({exc!r})")
             reg = None
