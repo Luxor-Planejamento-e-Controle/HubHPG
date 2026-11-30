@@ -2810,6 +2810,13 @@ function hcContexto(){
   const corte = ST.mes && ST.mes >= meses[0] ? ST.mes : meses[meses.length - 1];
   const ano = +corte.slice(0, 4);
   const anos = [...new Set(meses.map(m => +m.slice(0, 4)))].filter(a => a <= ano).sort();
+  /* A série foi a jan/2022 (30/11/2026, plantel médio do comitê): cinco anos lado a
+     lado não cabem no mês. Abre com os três mais recentes; os outros ficam nos botões
+     de ano, desligados. Só na primeira vez — depois vale o que a pessoa marcou. */
+  if (!ST.hcSel.anosPadrao) {
+    anos.filter(a => a < ano - 2).forEach(a => ST.hcSel.anosOff.add(a));
+    ST.hcSel.anosPadrao = true;
+  }
   const anosVis = anos.filter(a => a === ano || !ST.hcSel.anosOff.has(a));
   const presentes = new Set(meses.filter(m => +m.slice(0, 4) <= ano)
     .flatMap(m => Object.keys(ST.hc.meses[m].locais || {})));
