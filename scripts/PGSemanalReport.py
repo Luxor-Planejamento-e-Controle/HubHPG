@@ -1194,11 +1194,18 @@ def _receptoras_por_local(src: Path | None = None) -> dict:
     out = {}
     for info in _receptoras_info(src).values():
         loc = _norm(info.get("local"))
-        if loc not in RECEPTORAS_LOCAIS_ATIVOS:
+        # Arrendamento de outra época também é arrendamento: o SANTO ONOFRE teve 69–94
+        # receptoras de ago/2023 a jan/2024 e ficava fora (o headcount de jan/24 saía
+        # 70 em vez de 164). Hoje só existe o Cesar Furtado, então nada muda.
+        if loc in RECEPTORAS_LOCAIS_ATIVOS:
+            alvo = RECEPTORAS_PARA_BUCKET[loc]
+        elif loc.startswith("ARRENDAMENTO"):
+            alvo = loc
+        else:
             continue
         st = _norm(info.get("status"))
         if st.startswith("PRENHA") or st.startswith("VAZIA"):
-            out[RECEPTORAS_PARA_BUCKET[loc]] = out.get(RECEPTORAS_PARA_BUCKET[loc], 0) + 1
+            out[alvo] = out.get(alvo, 0) + 1
     return out
 
 

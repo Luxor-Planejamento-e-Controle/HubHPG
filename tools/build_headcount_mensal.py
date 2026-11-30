@@ -95,10 +95,16 @@ def _fechamento_sem_rotulo(ano: int, m: int):
     seguinte: o de 06/02/2024 tem MOVIMENTAÇÕES até 02/02, o de 04/01 fecha dez/23."""
     import build_comite as bc
     a2, m2 = (ano + 1, 1) if m == 12 else (ano, m + 1)
-    cands = [f for d in bc._estacao_dirs()
-             for f in d.glob(f"{a2 % 100:02d}{m2:02d}??_CONTROLE*PLANTEL*.xlsx")
-             if RX_FECHAMENTO_SEM_ROTULO.match(f.name)]
-    return min(cands, key=lambda f: f.name) if cands else None
+    limpos = lambda a, mm: [f for d in bc._estacao_dirs()
+                            for f in d.glob(f"{a % 100:02d}{mm:02d}??_CONTROLE*PLANTEL*.xlsx")
+                            if RX_FECHAMENTO_SEM_ROTULO.match(f.name)]
+    cands = limpos(a2, m2)
+    if cands:
+        return min(cands, key=lambda f: f.name)
+    # nov/2022 e nov/2023 não têm arquivo em dezembro: vale o último do próprio mês
+    # (30/11/2022, 30/11/2023)
+    cands = limpos(ano, m)
+    return max(cands, key=lambda f: f.name) if cands else None
 
 
 def _receptoras_antigas(src: Path) -> tuple[dict, str]:
@@ -170,6 +176,7 @@ def conta(ano: int, m: int) -> dict | None:
     # antigas — nunca do arquivo mais recente, que é o que headcount_de leria com None
     # (era assim que 2022 saía com as receptoras de hoje).
     antigas, fonte_rec = _receptoras_antigas(src) if rec is None else (None, rec.name)
+    # (com o arquivo de receptoras, o arrendamento antigo entra por _receptoras_por_local)
     hc, _ = headcount_de(src, rec, fim, receptoras=antigas)
     det = {k: v for k, v in (hc.get("detalhe") or {}).items() if k != "TOTAL GERAL"}
     locais = {k: {"animais": int(det[k]["animais"]), "receptoras": int(det[k]["receptoras"])}
@@ -268,6 +275,34 @@ def main() -> int:
         tot = sum(v["animais"] + v["receptoras"] for v in r["locais"].values())
         novos.append(chave)
         print(f"  [headcount] {chave}: {tot} ({r['plantel']})")
+
+    # --recontar-receptoras=2024-01,2024-02: troca só as receptoras desses meses
+    # publicados, com a regra de hoje (o arrendamento SANTO ONOFRE entrou em
+    # 30/11/2026 e jan/24 tinha 94 receptoras lá). Animais ficam como publicados.
+    rr = next((a.split("=", 1)[1] for a in args if a.startswith("--recontar-receptoras=")), "")
+    for chave in [c.strip() for c in rr.split(",") if c.strip()]:
+        reg = meses.get(chave)
+        if not reg:
+            erros.setdefault("recontar receptoras: mês fora da série", []).append(chave)
+            continue
+        try:
+            from PGSemanalReport import _bucket_do_local, _receptoras_por_local
+            src = _arquivo(reg.get("receptoras") or "")
+            if src is None:
+                raise FileNotFoundError(reg.get("receptoras"))
+            por = {}
+            for loc, n in _receptoras_por_local(src).items():
+                b = _bucket_do_local(loc)
+                if b:
+                    por[b[0]] = por.get(b[0], 0) + n
+            locais = reg.setdefault("locais", {})
+            antes = {k: v.get("receptoras", 0) for k, v in locais.items()}
+            for rot in set(locais) | set(por):
+                locais.setdefault(rot, {"animais": 0, "receptoras": 0})["receptoras"] = por.get(rot, 0)
+            novos.append(chave)
+            print(f"  [headcount] {chave}: receptoras {antes} -> {por}")
+        except Exception as e:
+            erros.setdefault(f"recontar receptoras: {e}", []).append(chave)
 
     if "--com-terceiros" in args:
         for chave, reg in sorted(meses.items()):
