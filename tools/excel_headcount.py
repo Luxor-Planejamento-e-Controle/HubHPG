@@ -80,6 +80,14 @@ def monta(fim: date) -> Workbook:
         por_bucket[rot] = por_bucket.get(rot, 0) + 1
         ws.append([n, l.get("nome"), l.get("mae"), l.get("pai"), "ANIMAL",
                    l.get("categoria"), l.get("status_plantel"), l.get("local"), rot])
+    # doadora DE TERCEIRO na fazenda/arrendamento: a mesma regra do headcount_de
+    terceiros = R.terceiros_que_contam(plantel.get("descartadas"))
+    for d in terceiros:
+        rot = R.HEADCOUNT_BUCKETS[R._norm(d.get("local"))][0]
+        n += 1
+        por_bucket[rot] = por_bucket.get(rot, 0) + 1
+        ws.append([n, d.get("nome"), None, None, "ANIMAL", d.get("categoria"),
+                   d.get("status"), d.get("local"), rot])
     animais = n
 
     for nome, info in sorted(receptoras.items()):
@@ -100,7 +108,7 @@ def monta(fim: date) -> Workbook:
     wf = wb.create_sheet("FORA")
     _cabecalho(wf, ["ANIMAL", "CATEGORIA", "STATUS", "LOCAL", "COTA", "CONDIÇÃO ATUAL",
                     "MOTIVO DE FICAR FORA", "OBS DA PLANILHA"])
-    fora = list(plantel.get("descartadas") or [])
+    fora = [d for d in plantel.get("descartadas") or [] if not any(d is t for t in terceiros)]
     # Mato Grosso não é descarte do roster, é local fora da contagem — entra aqui
     # porque na conversa com o haras ele sempre aparece como "e esses?"
     for l in plantel["linhas"]:

@@ -1202,6 +1202,34 @@ def _receptoras_por_local(src: Path | None = None) -> dict:
     return out
 
 
+# DE TERCEIRO na FAZENDA ou no ARRENDAMENTO conta no headcount: são doadoras de
+# terceiros em parceria de embriões, fisicamente aqui. Apurado em 02/09/2026 contra
+# as atualizações semanais divulgadas (BABEL e DENGOSA entraram em 08/08/2025 e foram
+# devolvidas em 12/02/26, CAMORRA em 30/03/26, BEGONIA em 16/04/26 — a série 4/2/1/0
+# bate) e portado em 30/11/2026, quando o Arthur pediu o plantel médio por ano
+# "inclusive de terceiros". Em OUTROS/SOCIO (onde estão hoje) não conta, nem embrião
+# ou receptora de terceiro — esses moram em outras listas.
+LOCAIS_TERCEIRO_CONTA = ("FAZENDA PAO GRANDE", "ARRENDAMENTO CESAR FURTADO")
+
+
+def terceiros_que_contam(descartadas: list) -> list:
+    """Linhas DE TERCEIRO que o roster descartou por status e que entram no headcount.
+    Uma função só para a contagem (headcount_de) e a auditoria (excel_headcount)."""
+    out, vistos = [], set()
+    for d in descartadas or []:
+        if d.get("motivo") != "status fora do plantel" or _norm(d.get("status")) != "DE TERCEIRO":
+            continue
+        if (_norm(d.get("local")) not in LOCAIS_TERCEIRO_CONTA
+                or _norm(d.get("categoria")) in CATEGORIAS_FORA_DO_HEADCOUNT):
+            continue
+        k = _norm(_sem_cotista(d.get("nome") or ""))
+        if k in vistos:
+            continue
+        vistos.add(k)
+        out.append(d)
+    return out
+
+
 def headcount_de(plantel_src: Path | None = None,
                  receptoras_src: Path | None = None,
                  quando: date | None = None) -> tuple[dict, list[str]]:
@@ -1218,7 +1246,8 @@ def headcount_de(plantel_src: Path | None = None,
     #    funcionava porque a planilha semanal já vinha curada. Com o roster mensal
     #    isso contaria vendido, morto, embrião e a linha repetida por cotista.
     animais: dict[str, int] = {}
-    for linha in _plantel_por_status(plantel_src, quando)["linhas"]:
+    roster = _plantel_por_status(plantel_src, quando)
+    for linha in roster["linhas"]:
         local = _norm(linha["local"])
         if not local:
             continue
@@ -1228,6 +1257,10 @@ def headcount_de(plantel_src: Path | None = None,
         # vendida pendente de saída em OUTROS entrava junto com o cavalo de pista).
         if local == "OUTROS" and _norm(linha.get("status_plantel")) != "PLANTEL":
             continue
+        animais[local] = animais.get(local, 0) + 1
+    # doadora DE TERCEIRO na fazenda/arrendamento (ver LOCAIS_TERCEIRO_CONTA)
+    for d in terceiros_que_contam(roster["descartadas"]):
+        local = _norm(d["local"])
         animais[local] = animais.get(local, 0) + 1
 
     # 2) receptoras: contadas da fonte de receptoras

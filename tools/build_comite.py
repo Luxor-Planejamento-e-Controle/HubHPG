@@ -3760,6 +3760,69 @@ GRAFICOS_DRE = {
 }
 
 
+# ------------------------------------------------ plantel médio por ano (dre_anos)
+# Pedido do Arthur (30/11/2026): em todos os slides de orçado × realizado por ano, o
+# plantel médio de cada ano — Fazenda + Arrendamento, plantel + receptoras (o "Plantel
+# + receptoras" da aba Plantel › Visualização de dados), com DE TERCEIRO da fazenda e
+# do arrendamento (headcount_de). A janela é a das barras: Jan–mês do deck; nos anos
+# fechados vai junto o ano completo, a média dos 12 fechamentos. A série começa em
+# jan/2024 (build_headcount_mensal.INICIO): ano sem todos os meses fica sem número —
+# média de meio ano passaria por média do ano.
+LOCAIS_PLANTEL_MEDIO = ("FAZENDA", "ARRENDAMENTO")
+_hc_serie_memo: dict | None = None
+
+
+def _serie_headcount() -> dict:
+    """{'AAAA-MM': {'locais': ...}} — a série da Visualização de dados. Na Azure não há
+    arquivo local (bases/ é gitignored): vem a publicada no bucket."""
+    global _hc_serie_memo
+    if _hc_serie_memo is not None:
+        return _hc_serie_memo
+    f = REPO / "bases" / "plantel_headcount.json"
+    meses: dict = {}
+    try:
+        if not f.exists():
+            import publish_hub
+            url, key = publish_hub.env()
+            if url:
+                publish_hub.baixa(url, key, "plantel.headcount.json", f)
+        if f.exists():
+            meses = json.loads(f.read_text(encoding="utf-8")).get("meses") or {}
+    except Exception as exc:
+        print(f"  [plantel médio] sem a série de headcount ({exc!r})")
+    _hc_serie_memo = meses
+    return meses
+
+
+def _hc_fazenda_arrendamento(a: int, k: int) -> int | None:
+    """Fazenda + Arrendamento (animais + receptoras) no fechamento do mês. Mês que a
+    série ainda não tem (o do deck, antes de o pipeline publicá-la) é contado aqui,
+    com a mesma função da série."""
+    serie = _serie_headcount()
+    reg = serie.get(f"{a}-{k:02d}")
+    if reg is None:
+        try:
+            import build_headcount_mensal as bh
+            reg = bh.conta(a, k)
+        except Exception as exc:
+            print(f"  [plantel médio] {a}-{k:02d} sem contagem ({exc!r})")
+            reg = None
+        serie[f"{a}-{k:02d}"] = reg
+    if not reg:
+        return None
+    loc = reg.get("locais") or {}
+    return sum(int((loc.get(l) or {}).get("animais", 0)) + int((loc.get(l) or {}).get("receptoras", 0))
+               for l in LOCAIS_PLANTEL_MEDIO)
+
+
+def plantel_medio(a: int, ate: int) -> float | None:
+    """Média de Jan a `ate` do ano `a`; None se falta algum mês."""
+    vals = [_hc_fazenda_arrendamento(a, k) for k in range(1, ate + 1)]
+    if any(v is None for v in vals):
+        return None
+    return round(sum(vals) / len(vals), 1)
+
+
 def slides_grafico_dre(ano: int, m: int, cc: str = "HPG") -> list:
     cfg = GRAFICOS_DRE[cc]
     titulo = lambda rot: f"{cfg['rotulo']} — ORÇADO × REALIZADO POR ANO — {rot.upper()}"
@@ -3809,15 +3872,23 @@ def slides_grafico_dre(ano: int, m: int, cc: str = "HPG") -> list:
             vo, vr = vo - do, vr - dr
         return vo, vr
 
+    # plantel médio de cada ano, igual em todos os slides do grupo (ver plantel_medio)
+    pm = {}
+    for a in anos:
+        p = {"plantel": plantel_medio(a, m)}
+        if a < ano and m < 12:
+            p["plantel_ano"] = plantel_medio(a, 12)
+        pm[a] = {k: v for k, v in p.items() if v is not None}
+
     out = []
     for rot, nomes in cfg["naturezas"]:
         vals = []
         for a in anos:
             v = valor(df, chave, a, rot, nomes)
             if v is None:
-                vals.append({"ano": a, "orc": 0.0, "real": 0.0})
+                vals.append({"ano": a, "orc": 0.0, "real": 0.0, **pm[a]})
                 continue
-            item = {"ano": a, "orc": v[0], "real": v[1]}
+            item = {"ano": a, "orc": v[0], "real": v[1], **pm[a]}
             va = valor(dfa, chave_a, a, rot, nomes) if dfa is not None and a < ano else None
             if va is not None:
                 item["orc_ano"], item["real_ano"] = va
