@@ -3764,8 +3764,8 @@ GRAFICOS_DRE = {
 # Pedido do Arthur (30/11/2026): em todos os slides de orçado × realizado por ano, o
 # plantel médio de cada ano — Fazenda + Arrendamento, plantel + receptoras (o "Plantel
 # + receptoras" da aba Plantel › Visualização de dados), com DE TERCEIRO da fazenda e
-# do arrendamento (headcount_de). A janela é a das barras: Jan–mês do deck; nos anos
-# fechados vai junto o ano completo, a média dos 12 fechamentos. A série começa em
+# do arrendamento (headcount_de). A janela é a das barras, Jan–mês do deck; nos anos
+# fechados vai junto a média ano, dos 12 fechamentos. A série começa em
 # jan/2024 (build_headcount_mensal.INICIO): ano sem todos os meses fica sem número —
 # média de meio ano passaria por média do ano.
 LOCAIS_PLANTEL_MEDIO = ("FAZENDA", "ARRENDAMENTO")
@@ -3874,7 +3874,9 @@ def slides_grafico_dre(ano: int, m: int, cc: str = "HPG") -> list:
             vo, vr = vo - do, vr - dr
         return vo, vr
 
-    # plantel médio de cada ano, igual em todos os slides do grupo (ver plantel_medio)
+    # plantel médio de cada ano, igual em todos os slides do grupo (ver plantel_medio):
+    # Jan–mês, a janela das barras, e nos anos fechados a "média ano" (Jan–Dez) — o
+    # rótulo era só "ano" e confundia (Arthur, 30/11/2026).
     pm = {}
     for a in anos:
         p = {"plantel": plantel_medio(a, m)}
