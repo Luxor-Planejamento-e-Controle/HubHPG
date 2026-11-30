@@ -106,7 +106,14 @@ def conta(ano: int, m: int) -> dict | None:
               for k in [*ORDEM, *sorted(set(det) - set(ORDEM))] if k in det}
     # headcount_de já conta DE TERCEIRO na fazenda/arrendamento (30/11/2026)
     return {"locais": locais, "plantel": src.name, "receptoras": rec.name if rec else None,
-            "terceiros_incluidos": True}
+            "terceiros_incluidos": TERCEIROS_REGRA, "terceiros_por": "conta"}
+
+
+# Versão da regra de terceiro (PGSemanalReport.terceiros_que_contam). Mudou a regra,
+# sobe o número: o --com-terceiros desfaz a soma antiga e refaz. A 1 (30/11/2026,
+# 18h) contava a HORAH DA PAO GRANDE 2 duplicada e o JAGUNCO doado em jan/24; a 2
+# tira linha duplicada e quem saiu.
+TERCEIROS_REGRA = 2
 
 
 def _arquivo(nome: str):
@@ -144,10 +151,17 @@ def soma_terceiros(chave: str, reg: dict) -> int:
         rot = HEADCOUNT_BUCKETS[_norm(d["local"])][0]
         por[rot] = por.get(rot, 0) + 1
     locais = reg.setdefault("locais", {})
+    # soma de uma regra anterior: desfaz antes de somar de novo
+    if reg.get("terceiros_incluidos"):
+        for rot, n in (reg.get("terceiros") or {}).items():
+            alvo = locais.get(rot) or {}
+            alvo["animais"] = int(alvo.get("animais", 0)) - int(n)
     for rot, n in por.items():
         alvo = locais.setdefault(rot, {"animais": 0, "receptoras": 0})
         alvo["animais"] = int(alvo.get("animais", 0)) + n
-    reg["terceiros_incluidos"] = True
+    reg["terceiros_incluidos"] = TERCEIROS_REGRA
+    reg["terceiros_por"] = "soma"
+    reg.pop("terceiros", None)
     if por:
         reg["terceiros"] = por
     return sum(por.values())
@@ -187,7 +201,12 @@ def main() -> int:
 
     if "--com-terceiros" in args:
         for chave, reg in sorted(meses.items()):
-            if not reg or reg.get("terceiros_incluidos"):
+            if not reg or reg.get("terceiros_incluidos") == TERCEIROS_REGRA:
+                continue
+            if reg.get("terceiros_por") == "conta":
+                # contado inteiro com uma regra antiga: não há soma pra desfazer
+                print(f"  [headcount] {chave}: contado com a regra de terceiro "
+                      f"{reg.get('terceiros_incluidos')} — conferir à mão")
                 continue
             try:
                 n = soma_terceiros(chave, reg)
