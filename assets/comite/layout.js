@@ -815,7 +815,18 @@
         }
       });
       P.push(T(gx + j * slot, gy + gh + 24, slot, 18, String(a.ano), {pt: 7.5, c: PAINEL.apoio, al: 'c', va: 'm'}));
+      /* plantel médio do ano (30/11/2026): Fazenda + Arrendamento, plantel +
+         receptoras, na janela das barras; nos anos fechados, o ano completo junto */
+      if (a.plantel != null) {
+        P.push(T(gx + j * slot, gy + gh + 42, slot, 16,
+          `plantel médio ${nf(a.plantel, 1)}` + (a.plantel_ano != null ? `  ·  ano ${nf(a.plantel_ano, 1)}` : ''),
+          {pt: 6.5, c: PAINEL.txt, al: 'c', va: 'm'}));
+      }
     });
+    if (anos.some(a => a.plantel != null)) {
+      P.push(T(36, 284, 640, 18, 'Plantel médio: Fazenda + Arrendamento, plantel + receptoras (inclui de terceiros)',
+        {pt: 6.5, c: PAINEL.apoio, va: 'm'}));
+    }
     return P;
   };
 

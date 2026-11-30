@@ -17,6 +17,9 @@ Uso:
     python tools/build_headcount_mensal.py             # conta e grava o json local
     python tools/build_headcount_mensal.py --publicar  # + baixa o publicado antes e sobe
     python tools/build_headcount_mensal.py --refazer --publicar
+    python tools/build_headcount_mensal.py --com-terceiros --publicar
+        # soma DE TERCEIRO da fazenda/arrendamento aos meses já publicados, sem
+        # recontar o resto (uma vez, no notebook: precisa dos fechamentos antigos)
 """
 from __future__ import annotations
 
@@ -101,7 +104,52 @@ def conta(ano: int, m: int) -> dict | None:
     det = {k: v for k, v in (hc.get("detalhe") or {}).items() if k != "TOTAL GERAL"}
     locais = {k: {"animais": int(det[k]["animais"]), "receptoras": int(det[k]["receptoras"])}
               for k in [*ORDEM, *sorted(set(det) - set(ORDEM))] if k in det}
-    return {"locais": locais, "plantel": src.name, "receptoras": rec.name if rec else None}
+    # headcount_de já conta DE TERCEIRO na fazenda/arrendamento (30/11/2026)
+    return {"locais": locais, "plantel": src.name, "receptoras": rec.name if rec else None,
+            "terceiros_incluidos": True}
+
+
+def _arquivo(nome: str):
+    """O mesmo fechamento que o mês publicado usou, pelo nome."""
+    import build_comite as bc
+    for d in bc._estacao_dirs():
+        f = d / nome
+        if f.exists():
+            return f
+    return None
+
+
+def soma_terceiros(chave: str, reg: dict) -> int:
+    """Põe DE TERCEIRO num mês já publicado SEM recontar o resto (--com-terceiros).
+
+    A série é passado fixo: recontar tudo com as regras de hoje mudava meses que
+    nada têm a ver com terceiros (out/26 Fazenda 61 → 66, mai/26 Arrendamento 3 → 5,
+    pelas regras de embrião nascido e sociedade pendente que vieram depois). Aqui só
+    entra o que a regra nova acrescenta — BABEL, DENGOSA, CAMORRA e BEGONIA na
+    fazenda, ago/25 a mar/26. Devolve quantos somou; marca o mês para não somar
+    duas vezes."""
+    from PGSemanalReport import HEADCOUNT_BUCKETS, _norm, _plantel_por_status, terceiros_que_contam
+    ano, m = map(int, chave.split("-"))
+    src = _arquivo(reg.get("plantel") or "")
+    if src is None:
+        import build_comite as bc
+        src = bc._fechamento_do_mes(ano, m) or _fechamento_sem_rotulo(ano, m)
+    if src is None:
+        raise FileNotFoundError(f"fechamento de {chave} ({reg.get('plantel')}) não encontrado")
+    fim = date(ano + m // 12, m % 12 + 1, 1) - timedelta(days=1)
+    terc = terceiros_que_contam(_plantel_por_status(src, fim)["descartadas"])
+    por = {}
+    for d in terc:
+        rot = HEADCOUNT_BUCKETS[_norm(d["local"])][0]
+        por[rot] = por.get(rot, 0) + 1
+    locais = reg.setdefault("locais", {})
+    for rot, n in por.items():
+        alvo = locais.setdefault(rot, {"animais": 0, "receptoras": 0})
+        alvo["animais"] = int(alvo.get("animais", 0)) + n
+    reg["terceiros_incluidos"] = True
+    if por:
+        reg["terceiros"] = por
+    return sum(por.values())
 
 
 def main() -> int:
@@ -135,6 +183,19 @@ def main() -> int:
         tot = sum(v["animais"] + v["receptoras"] for v in r["locais"].values())
         novos.append(chave)
         print(f"  [headcount] {chave}: {tot} ({r['plantel']})")
+
+    if "--com-terceiros" in args:
+        for chave, reg in sorted(meses.items()):
+            if not reg or reg.get("terceiros_incluidos"):
+                continue
+            try:
+                n = soma_terceiros(chave, reg)
+            except Exception as e:
+                erros.setdefault(f"terceiros: {e}", []).append(chave)
+                continue
+            novos.append(chave)
+            if n:
+                print(f"  [headcount] {chave}: +{n} de terceiro ({reg.get('terceiros')})")
 
     if sem:
         print(f"  [headcount] sem fechamento do haras: {', '.join(sem)}")
