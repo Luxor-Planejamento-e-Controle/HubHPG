@@ -1573,13 +1573,32 @@ def _receptoras_cru(src: Path) -> dict:
     # fallback, o headcount de um mês de 2024/25 morria em "Worksheet ANIMAIS does
     # not exist".
     ws = wb["ANIMAIS"] if "ANIMAIS" in wb.sheetnames else wb["RECEPTORAS"]
-    out = {}
+    out, repetidos = {}, []
     for i, r in enumerate(ws.iter_rows(values_only=True), start=1):
         if i < 4 or r[1] is None:
             continue
-        out[_norm(r[1])] = {"local": _norm(r[3]), "status": _s(r[2]),
-                            "embriao": _s(r[4]), "obs": _s(r[5])}
+        # Cada LINHA é um animal. Receptora recém-comprada entra com nome provisório,
+        # e dois lotes podem repetir o nome: no arquivo de nov/2026 (contagem física
+        # do haras em 02/12) RECEP 01–03 são as 3 compradas em 26/11 e o lote RECEP
+        # 01–12 vem logo abaixo. Chaveado só pelo nome, a segunda linha apagava a
+        # primeira e o arrendamento perdia 3 receptoras. A repetida ganha " (2)".
+        nome = _norm(r[1])
+        k, n = nome, 2
+        while k in out:
+            k, n = f"{nome} ({n})", n + 1
+        if k != nome:
+            repetidos.append(k)
+        # "PENHA POTRO AO PÉ" (956, nov/2026) é PRENHA digitado errado: sem isto a
+        # receptora não entra em prenha nem em vazia e some da contagem.
+        st = _s(r[2])
+        if st and re.match(r"(?i)\s*PENHA\b", st):
+            st = re.sub(r"(?i)^\s*PENHA", "PRENHA", st)
+        out[k] = {"local": _norm(r[3]), "status": st,
+                  "embriao": _s(r[4]), "obs": _s(r[5])}
     wb.close()
+    if repetidos:
+        print(f"  [receptoras] {src.name}: nome repetido na aba, contado como animal "
+              f"separado: {', '.join(repetidos)}")
     return out
 
 
