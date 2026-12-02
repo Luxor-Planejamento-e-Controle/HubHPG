@@ -69,6 +69,16 @@ def _receptoras_para(src: Path):
     pref = bc.RE_PREFIXO_DATA.match(src.name)
     if not pref:
         return bc._receptoras_do_fechamento(src)
+    # Desde nov/2026 o mês do conteúdo vem no fim do nome ('..._RECEPTORAS_OUT_26') e
+    # manda — a mesma regra do comitê (build_comite.RX_MES_NO_NOME). Antes disso o
+    # sufixo _MES_AA era cópia de trabalho e ficava fora; continua fora no prefixo.
+    mes = bc.mes_do_nome(src)
+    if mes:
+        do_mes = [f for d in bc._estacao_dirs() for f in d.glob("*PLANTEL ARRENDAMENTOS E RECEPTORAS*.xlsx")
+                  if not f.name.startswith("~$") and "EDITAR" not in f.name.upper()
+                  and bc.mes_do_nome(f) == mes]
+        if do_mes:
+            return max(do_mes, key=lambda f: f.stat().st_mtime)
     limite, cands = pref.group(1), []
     for d in bc._estacao_dirs():
         for f in d.glob("*PLANTEL ARRENDAMENTOS E RECEPTORAS*.xlsx"):

@@ -1519,6 +1519,29 @@ def slide_movimentacao(m, ano):
 
 RE_PREFIXO_DATA = re.compile(r"^(\d{6})")
 
+# Desde nov/2026 o haras põe o MÊS DO CONTEÚDO no fim do nome, e o prefixo deixou de
+# marcar o corte: '260901_PLANTEL ARRENDAMENTOS E RECEPTORAS_OUT_26.xlsx' (prefixo de
+# setembro, outubro dentro), '261001_ PAO GRANDE_ESTACAO DE MONTA_2026_2027_OUT.xlsx'.
+# Regra do Arthur (02/12/2026): "se é de out, usamos de out" — o sufixo manda; sem
+# arquivo com o sufixo do mês, vale a regra antiga do prefixo.
+RX_MES_NO_NOME = re.compile(r"_(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)(?:_(\d{2}|\d{4}))?\s*\.XLSX$", re.I)
+
+
+def mes_do_nome(f, safra: str | None = None):
+    """(ano, mês) do sufixo do nome, ou None. A estação não escreve o ano no fim
+    ('..._2026_2027_OUT'): ago–dez é o primeiro ano da safra, jan–jul o segundo."""
+    m = RX_MES_NO_NOME.search(_norm(f.name))
+    if not m:
+        return None
+    mes = ABR.index(m.group(1).capitalize()) + 1
+    if m.group(2):
+        a = int(m.group(2))
+        return (a if a > 99 else 2000 + a, mes)
+    s = re.search(r"(20\d{2})_(20\d{2})", _norm(f.name)) or (re.search(r"(20\d{2})\D(20\d{2})", safra or ""))
+    if not s:
+        return None
+    return (int(s.group(1)) if mes >= 8 else int(s.group(2)), mes)
+
 
 def _fechamento_do_mes(ano: int, m: int):
     """CONTROLE_DE_PLANTEL do FECHAMENTO daquele mês, em qualquer pasta de estação.
@@ -1558,13 +1581,18 @@ def _receptoras_do_fechamento(ref):
     if not pref:
         return None
     limite = pref.group(1)
-    cands = []
-    for d in _estacao_dirs():
-        for f in d.glob("*PLANTEL ARRENDAMENTOS E RECEPTORAS.xlsx"):
-            mm = RE_PREFIXO_DATA.match(f.name)
-            if f.name.startswith("~$") or not mm or mm.group(1) > limite:
-                continue
-            cands.append((mm.group(1), f))
+    todos = [f for d in _estacao_dirs() for f in d.glob("*PLANTEL ARRENDAMENTOS E RECEPTORAS*.xlsx")
+             if not f.name.startswith("~$") and "EDITAR" not in f.name.upper()]
+    # Mês no fim do nome manda (ver RX_MES_NO_NOME): o fechamento de out/26 usa o
+    # '..._RECEPTORAS_OUT_26', mesmo com prefixo 260901. Sem ele, a regra do prefixo,
+    # só entre os arquivos sem mês no nome (os com outro mês são de outro mês).
+    mes = mes_do_nome(ref)
+    do_sufixo = [f for f in todos if mes and mes_do_nome(f) == mes]
+    if do_sufixo:
+        return max(do_sufixo, key=lambda f: f.stat().st_mtime)
+    cands = [(mm.group(1), f) for f in todos
+             if (mm := RE_PREFIXO_DATA.match(f.name)) and mm.group(1) <= limite
+             and mes_do_nome(f) is None]
     if not cands:
         return None
     return max(cands)[1]
@@ -1664,9 +1692,18 @@ def _master_da_safra(safra: str, mes: date | None = None):
     if mes:
         # o corte de 01/08 fica na pasta da safra ANTERIOR ('260801 ESTACAO DE
         # MONTA.xlsx', em 'Estação 2025-2026'), por isso olha as duas
+        todas = proprias + planilhas(int(a) - 1, a)
+        # Mês no fim do nome manda (ver RX_MES_NO_NOME): o deck de out/26 lê o
+        # '..._2026_2027_OUT', não o '261101_..._NOV' que o prefixo apontava.
+        do_sufixo = [f for f in todas if "EDITAR" not in f.name.upper()
+                     and mes_do_nome(f, safra) == (mes.year, mes.month)]
+        if do_sufixo:
+            return max(do_sufixo, key=lambda f: f.stat().st_mtime)
         alvo = _mes_seguinte(date(mes.year, mes.month, 1)).strftime("%y%m")
-        ate = [(p.group(1)[:4], f) for f in proprias + planilhas(int(a) - 1, a)
-               if (p := RE_PREFIXO_DATA.match(f.name)) and p.group(1)[:4] <= alvo]
+        # na regra antiga do prefixo, arquivo marcado com OUTRO mês não entra
+        ate = [(p.group(1)[:4], f) for f in todas
+               if (p := RE_PREFIXO_DATA.match(f.name)) and p.group(1)[:4] <= alvo
+               and mes_do_nome(f, safra) is None]
         if ate:
             ult = max(p for p, _ in ate)
             if ult != alvo:
