@@ -1438,6 +1438,8 @@ def _txt(v) -> str | None:
 # animal -> lançamento da aba SAIDAS-ENTRADAS, SEM filtro de janela. O fallback do
 # roster consulta aqui antes de dar a saída como sem data (ver _saidas_por_mudanca_de_local).
 _LANCAMENTOS_SAIDA: dict = {}
+# ENTRADA da aba com data nas 4 semanas antes da janela (ver _entradas_lancadas_depois)
+_ENTRADAS_ANTES: list = []
 
 
 def _saidas_entradas_planilha(wb, ini: date, fim: date):
@@ -1449,6 +1451,7 @@ def _saidas_entradas_planilha(wb, ini: date, fim: date):
     achou = False
     desconhecidas = []
     _LANCAMENTOS_SAIDA.clear()
+    _ENTRADAS_ANTES.clear()
     for i, r in enumerate(wb["SAIDAS-ENTRADAS"].iter_rows(values_only=True), start=1):
         if i < 3 or r[1] is None or not str(r[1]).strip():
             continue
@@ -1462,6 +1465,15 @@ def _saidas_entradas_planilha(wb, ini: date, fim: date):
         _LANCAMENTOS_SAIDA[_norm(r[1])] = {
             "data": d.isoformat() if d else None, "classificacao": _s(r[5]),
             "local_saida": _txt(r[2]), "local_entrada": _txt(r[3])}
+        # entrada de antes da janela: candidata a lançamento atrasado (ver
+        # _entradas_lancadas_depois)
+        if d and ini - timedelta(days=28) <= d < ini:
+            alvo, afeta = _classificar_se(_norm(r[5]), _s(r[1]))
+            if alvo == "ENTRADA":
+                _ENTRADAS_ANTES.append({
+                    "animal": _s(r[1]), "data": d.isoformat(),
+                    "classificacao": _s(r[5]), "afeta_headcount": afeta,
+                    "local_saida": _txt(r[2]), "local_entrada": _txt(r[3])})
         if not d or not (ini <= d <= fim):
             continue
         classif = _norm(r[5])
@@ -3066,6 +3078,36 @@ def _refina_afeta_headcount(rep: Report):
 # painel. O painel apaga esse texto das semanas congeladas (PGSemanalDashboard.py).
 
 
+def _entradas_lancadas_depois(semana: str) -> list:
+    """ENTRADA com data de uma semana JÁ PUBLICADA que não saiu naquela publicação.
+
+    O haras lança na aba SAIDAS-ENTRADAS depois do fechamento: as 9 receptoras da
+    Estrela do Oriente têm data 27/11/2026, foram lançadas depois de a semana
+    21–27/11 ser publicada e ficaram fora da janela seguinte (28/11–04/12) — a
+    entrada sumia das duas semanas. Entra na semana em que apareceu. Compara contra
+    as entradas publicadas como multiconjunto (animal, data, origem): 'RECEPTORA S/N 1'
+    se repete no mesmo dia e na mesma origem."""
+    from collections import Counter
+    publicadas = Counter()
+    for wid, snap in _load_hist().items():
+        if not _is_iso(wid) or wid >= semana:
+            continue
+        for x in (snap.get("detalhe") or {}).get("entradas") or []:
+            publicadas[(_norm(x.get("animal")), x.get("data"), _norm(x.get("local_saida")))] += 1
+    out = []
+    for e in _ENTRADAS_ANTES:
+        k = (_norm(e["animal"]), e["data"], _norm(e["local_saida"]))
+        if publicadas[k] > 0:
+            publicadas[k] -= 1
+            continue
+        out.append(e)
+    if out:
+        print(f"  [entradas] {len(out)} lançada(s) depois do fechamento da semana delas, "
+              f"contadas nesta: " + "; ".join(f"{e['animal']} ({e['data']}, "
+                                               f"{e['local_saida']})" for e in out))
+    return out
+
+
 def _saidas_anteriores(semana: str) -> dict:
     """{animal: semana} de quem já saiu num fechamento ANTERIOR a `semana`.
 
@@ -3232,6 +3274,8 @@ def _compute_movimento(rep: Report):
     """
     if rep.saidas_planilha:
         ent, sai = rep.saidas_planilha["ENTRADA"], rep.saidas_planilha["SAIDA"]
+        # entrada lançada depois do fechamento da semana dela (ver a função)
+        ent = ent + _entradas_lancadas_depois(rep.semana_atual)
         # A aba SAIDAS-ENTRADAS registra a VENDA quando ela é fechada, não quando o
         # animal fisicamente sai — e o STATUS PLANTEL pode continuar 'VENDIDO
         # PENDENTE SAIDA' depois disso. Achado em 28/08/2026: INUSITADA DA PAO GRANDE
