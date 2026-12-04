@@ -425,10 +425,32 @@ const DATECOLS=new Set(["data","data_ia","data_confirmacao","data_paricao","data
 const PCTCOLS=new Set(["cota","cotas_pg"]);
 function lab(c){ return LABELS[c] || c.replace(/_/g," "); }
 
+// Receptora comprada sem número vem uma linha por animal e cada lote recomeça a
+// numeração: em 04/12/2026 eram 9 linhas 'RECEPTORA S/N 1/2/3' iguais. O lote vira
+// uma linha com a quantidade no nome; o contador do título segue contando animais.
+const RX_SN=/^RECEPTORAS?\s+S\/N\b/i;
+function agrupaSN(rows){
+  const out=[], grupos=new Map();
+  for(const r of rows){
+    if(!r||typeof r!=="object"||!RX_SN.test(String(r.animal||""))){out.push(r);continue;}
+    const {animal,...resto}=r, k=JSON.stringify(resto);
+    let g=grupos.get(k);
+    if(!g){g={...r,_n:0};grupos.set(k,g);out.push(g);}
+    g._n++;
+  }
+  return out.map(r=>{
+    if(!r||!r._n) return r;
+    const {_n,...x}=r;
+    return {...x, animal:_n>1?`${_n} RECEPTORAS S/N`:x.animal};
+  });
+}
+
 function detTable(title, key, opts){
   let rows = (snap().detalhe||{})[key];
   if(!rows || !rows.length) return "";
   rows = rows.map(r=>(r && typeof r==="object" && OBS_INTERNA.has(r.obs))? {...r, obs:null} : r);
+  const total = rows.length;
+  if(key==="entradas"||key==="saidas") rows = agrupaSN(rows);
   // minRows: detalhe que já cabe descrito no card só vira tabela quando é muito
   if(opts && opts.minRows && rows.length < opts.minRows) return "";
   let head, body, nCols=1, unica=null;
@@ -455,10 +477,10 @@ function detTable(title, key, opts){
   // cabeçalho "ANIMAL" e uma célula "309" é pior que não mostrar nada.
   if(nCols===1){
     const itens=rows.map(r=>typeof r==="string"?r:(r[unica]??"")).filter(v=>String(v).trim()!=="");
-    return `<div class="det"><div class="det-h">${title}<span class="c">${rows.length}</span></div>
+    return `<div class="det"><div class="det-h">${title}<span class="c">${total}</span></div>
       <div class="det-lista">${itens.join(" · ")}</div></div>`;
   }
-  return `<div class="det"><div class="det-h">${title}<span class="c">${rows.length}</span></div>
+  return `<div class="det"><div class="det-h">${title}<span class="c">${total}</span></div>
     <div class="det-b"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 
