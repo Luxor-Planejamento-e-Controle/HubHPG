@@ -2250,6 +2250,7 @@ def _status_plantel_mensal() -> dict:
     # Indexado pela receptora do fim do nome: é o que o roster semanal e o mensal
     # têm em comum (o mensal escreve a data no meio e acentua o garanhão).
     socio_por_recep = {}
+    cota_pg, socio_de = {}, {}
     for i, r in enumerate(ws.iter_rows(values_only=True), start=1):
         if i < L["linha1"] or r[L["nome"]] is None:
             continue
@@ -2264,6 +2265,15 @@ def _status_plantel_mensal() -> dict:
             socio_por_recep[m_rec.group(1)] = soc
         obs = _norm(r[COL_MENSAL_OBS]) if len(r) > COL_MENSAL_OBS else ""
         contrato = _contrato_pendente(nome, obs)
+        # comprador e cota das listas de pendentes: NOME SOCIO e COTAS (%) do próprio
+        # controle. COTAS é a parte da PG em CADA linha de cotista (ORIANA tem CARLA e
+        # EDUARDO), então a cota do comprador é 1 − a soma das linhas do animal.
+        base = _sem_cotista(nome)
+        v_cota = r[COL_MENSAL_COTAS] if len(r) > COL_MENSAL_COTAS else None
+        if isinstance(v_cota, (int, float)):
+            cota_pg[base] = cota_pg.get(base, 0.0) + float(v_cota)
+        if soc:
+            socio_de.setdefault(base, soc)
         if _e_vendido_pendente(status_plantel, local) and _sem_cotista(nome) not in vend_vistos:
             marcado = True
             vend_vistos.add(_sem_cotista(nome))
@@ -2297,6 +2307,10 @@ def _status_plantel_mensal() -> dict:
                              "obs": contrato or _s(r[COL_MENSAL_OBS]),
                              "especie": "EMBRIAO" if categoria == "EMBRIAO" else None})
     wb.close()
+    for x in vendidos_pend + soc_pend:
+        x["comprador"] = socio_de.get(x["nome"])
+        pg = cota_pg.get(x["nome"])
+        x["cota"] = round(min(1.0, max(0.0, 1 - pg)), 6) if pg is not None else None
     return {"fonte": src.name, "marcado": marcado,
             "vendidos_pendentes": vendidos_pend, "terceiros": terceiros,
             "sociedade_pendentes": soc_pend, "socio_por_recep": socio_por_recep}

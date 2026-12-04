@@ -447,7 +447,8 @@ function detTable(title, key, opts){
     body=rows.map(r=>`<tr>${cols.map(c=>{let v=r[c];
       if(c==="afeta_headcount")v=v?"sim":"não";
       else if(DATECOLS.has(c))v=br(v);
-      else if(PCTCOLS.has(c)&&v!=null&&v!=="")v=Math.round(Number(v)*100)+"%";
+      // cota com até 2 casas, nunca arredondada pro inteiro (33,33%, não 33%)
+      else if(PCTCOLS.has(c)&&v!=null&&v!=="")v=(Number(v)*100).toLocaleString("pt-BR",{maximumFractionDigits:2})+"%";
       return `<td data-lab="${lab(c)}">${v==null?"":v}</td>`;}).join("")}</tr>`).join("");
   }
   // Uma coluna só não é tabela — é lista. Tabela de largura inteira com um
