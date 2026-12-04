@@ -1126,7 +1126,19 @@ def _count_doadoras() -> int:
     if col_mov is None:
         print("  [doadoras] aba PLANEJAMENTO sem coluna MOVIMENTACOES — contando "
               "todas as linhas, inclusive quem já saiu")
-    n, fora = 0, []
+    # O LOCAL do controle de plantel também manda: a MOVIMENTACOES da estação não
+    # acompanha a ida pro sócio. Em 04/12/2026 NINA e JAVA (07/11), BELA Q-MARCHA (26/11)
+    # e LIBRA (27/11) tinham SAIDA-SOCIO no controle e o card seguia em 11 em vez de 7.
+    # Conta quem está na FAZENDA ou no ARRENDAMENTO; doadora que não aparece no roster
+    # continua contando, com aviso.
+    try:
+        local_de = {}
+        for l in _plantel_por_status()["linhas"]:
+            local_de.setdefault(_norm(_sem_cotista(l.get("nome") or "")), _norm(l.get("local")))
+    except Exception as e:
+        print(f"  [doadoras] roster indisponível ({e}) — sem filtro de LOCAL")
+        local_de = None
+    n, fora, sem_roster = 0, [], []
     for i, r in enumerate(linhas, start=1):
         if i < 4 or r[1] is None or not str(r[1]).strip():
             continue
@@ -1134,10 +1146,18 @@ def _count_doadoras() -> int:
         if "SAIDA" in mov:
             fora.append(f"{_s(r[1])} ({_s(r[col_mov])})")
             continue
+        if local_de is not None:
+            loc = local_de.get(_norm(_sem_cotista(_s(r[1]))))
+            if loc is None:
+                sem_roster.append(_s(r[1]))
+            elif loc != "FAZENDA PAO GRANDE" and not loc.startswith("ARRENDAMENTO"):
+                fora.append(f"{_s(r[1])} (LOCAL {loc})")
+                continue
         n += 1
     if fora:
-        print(f"  [doadoras] {len(fora)} fora da conta por MOVIMENTACOES: "
-              + "; ".join(fora))
+        print(f"  [doadoras] {len(fora)} fora da conta: " + "; ".join(fora))
+    if sem_roster:
+        print(f"  [doadoras] fora do roster, contadas assim mesmo: {', '.join(sem_roster)}")
     wb.close()
     return n
 
