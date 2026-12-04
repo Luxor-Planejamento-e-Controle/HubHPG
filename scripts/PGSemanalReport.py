@@ -4146,10 +4146,14 @@ def _compute_confirmados_diff(rep: Report):
     # A janela 31/10–06/11/2026 abre num sábado e todos os dias úteis são de novembro
     # ("a semana toda foi novembro" — Arthur); pela data de abertura o card dizia
     # outubro. A de 04/09 continua agosto: a janela 29/08–04/09 tem a segunda 31/08.
-    d_ref = date.fromisoformat(rep.semana_inicio)
-    while d_ref.weekday() >= 5:                        # sábado/domingo não abrem o mês
-        d_ref += timedelta(days=1)
-    mes_ref = d_ref.isoformat()[:7]                    # YYYY-MM do 1º dia útil da janela
+    #
+    # AJUSTE de 04/12/2026: é o mês do FECHAMENTO (sexta). A janela 30/11–04/12 abre
+    # numa segunda de novembro e o card dizia novembro; o Arthur: "dezembro". As
+    # semanas de 04/09 e 06/11 estão congeladas e não mudam.
+    d_ref = date.fromisoformat(rep.semana_fim)
+    while d_ref.weekday() >= 5:                        # sábado/domingo não fecham o mês
+        d_ref -= timedelta(days=1)
+    mes_ref = d_ref.isoformat()[:7]                    # YYYY-MM do fechamento da janela
     rep.producao["mes_referencia"] = mes_ref
     rep.producao["mes_referencia_rotulo"] = MESES_PT[int(mes_ref[5:7]) - 1]
     month_start = mes_ref + "-01"                      # YYYY-MM-01
