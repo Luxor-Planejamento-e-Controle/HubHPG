@@ -1709,9 +1709,10 @@ def _saltos_internos(rep: Report, prev: dict, cur: dict) -> list:
     _grava_estado(LOCAIS_SEMANA, obs)
 
     trajeto = [prev] + [o.get("locais") or {} for o in semana]
-    out, escalas = [], []
+    out, escalas, idas_e_voltas = [], [], []
     for animal in sorted(set().union(*trajeto)):
         passos = [t.get(animal) for t in trajeto]
+        saltos = []
         for i in range(len(passos) - 1):
             a, b = passos[i], passos[i + 1]
             if not a or not b or a == b:
@@ -1720,6 +1721,16 @@ def _saltos_internos(rep: Report, prev: dict, cur: dict) -> list:
                 continue
             if (animal, "local") in _RECEP_REVERSOES and b == cur.get(animal):
                 continue
+            # Ida e volta na mesma semana se anula (Arthur, 04/12/2026): é edição
+            # desfeita entre duas rodadas, não movimento. Naquele dia a 526 foi pro
+            # Arrendamento e voltou na planilha em uma hora, e RECEP 01–03 (que nem
+            # existiam mais) apareciam indo e voltando — 9 transferências, 1 real.
+            if saltos and saltos[-1] == (b, a):
+                saltos.pop()
+                idas_e_voltas.append(f"{animal} ({a} <-> {b})")
+                continue
+            saltos.append((a, b))
+        for a, b in saltos:
             out.append({"animal": animal, "tipo": "RECEPTORA",
                         "local_saida": a, "local_entrada": b})
             if b != cur.get(animal):
@@ -1727,6 +1738,9 @@ def _saltos_internos(rep: Report, prev: dict, cur: dict) -> list:
     if escalas:
         print(f"  [transferências] {len(escalas)} receptora(s) mudaram mais de uma vez na "
               f"semana — a escala conta: " + "; ".join(escalas))
+    if idas_e_voltas:
+        print(f"  [transferências] ida e volta na mesma semana, fora da conta: "
+              + "; ".join(idas_e_voltas))
     return out
 
 
