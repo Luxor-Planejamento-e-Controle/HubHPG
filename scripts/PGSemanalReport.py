@@ -1500,6 +1500,8 @@ _RECEP_MEMO: dict = {}
 # (animal, campo) que VOLTOU a um valor antigo na troca de arquivo desta semana —
 # vale como estado, mas não é movimento da semana (ver _reversoes_receptoras)
 _RECEP_REVERSOES: set = set()
+# 'RECEP 01', 'RECEP 01 (2)': nome de receptora comprada antes de ganhar número
+RX_RECEP_PROVISORIA = re.compile(r"RECEP\s*\d+\b")
 
 
 def _reversoes_receptoras(cru: dict, fonte: str, semana: str) -> dict:
@@ -1552,9 +1554,17 @@ def _reversoes_receptoras(cru: dict, fonte: str, semana: str) -> dict:
             if _norm(novo) != _norm(antes) and _norm(novo) in historico.get((animal, campo), set()):
                 _RECEP_REVERSOES.add((animal, campo))
                 voltas.append((animal, campo, antes, novo))
+    # Nome PROVISÓRIO de receptora comprada ('RECEP 01', em isolamento) some quando
+    # ela ganha número — não é falta de dado. Em 04/12/2026 RECEP 01–03 viraram
+    # 553–555 no arrendamento e o fallback as manteve na Pao Grande: Fazenda 81 em
+    # vez de 78, as 3 contadas duas vezes.
+    provisorias = [a for a in prev if a not in cru and RX_RECEP_PROVISORIA.match(a)]
     sumiram = {a: {k: prev[a].get(k) for k in ("local", "status", "embriao", "obs")}
-               for a in prev if a not in cru}
+               for a in prev if a not in cru and a not in provisorias}
     print(f"  [receptoras] arquivo trocou ({fonte_ant} -> {fonte}).")
+    if provisorias:
+        print(f"  [receptoras] {len(provisorias)} nome(s) provisório(s) saíram do arquivo "
+              f"novo (ganharam número) — não ficam da semana passada: {', '.join(provisorias)}")
     if voltas:
         print(f"  [receptoras] {len(voltas)} campo(s) voltaram a um valor anterior à última "
               f"mudança — valem como estado, mas NÃO contam como movimento da semana:")
