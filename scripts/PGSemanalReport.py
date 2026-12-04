@@ -3001,6 +3001,9 @@ def _cancelamentos_pendentes(rep: Report) -> list:
     return pend
 
 
+RX_RECEP_SN = re.compile(r"RECEPTORAS?\s+S\s*/\s*N\b")
+
+
 def _refina_afeta_headcount(rep: Report):
     """Uma saída só mexe no headcount se o animal deixou de estar num LOCAL contado.
 
@@ -3072,12 +3075,25 @@ def _refina_afeta_headcount(rep: Report):
             return rec_ant.get(_chave_recep_mov(n.replace("RECEPTORA ", "")), "") in RECEPTORAS_LOCAIS_ATIVOS
         return n in roster_ant
 
+    # Receptora SEM NÚMERO ('RECEPTORA S/N 1') não tem linha na planilha de receptoras
+    # para conferir o LOCAL: vale o lado contado do próprio lançamento. Sem isto as 9
+    # compradas da Estrela do Oriente (04/12/2026) entravam na lista com Δ +0.
+    def _local_contado(loc) -> bool:
+        loc = _norm(loc)
+        return loc in RECEPTORAS_LOCAIS_ATIVOS or loc.startswith("ARRENDAMENTO")
+
     saidas = (rep.detalhe.get("saidas_diff") or []) + (rep.detalhe.get("saidas_plantel") or [])
     for e in saidas:
         nome = str(e.get("animal") or "")
+        if RX_RECEP_SN.match(_norm(nome)):
+            e["afeta_headcount"] = _local_contado(e.get("local_saida"))
+            continue
         e["afeta_headcount"] = _era_contado(nome) and _fora_da_contagem(nome)
     for e in rep.detalhe.get("entradas_diff") or []:
         nome = str(e.get("animal") or "")
+        if RX_RECEP_SN.match(_norm(nome)):
+            e["afeta_headcount"] = _local_contado(e.get("local_entrada"))
+            continue
         e["afeta_headcount"] = (not _era_contado(nome)) and not _fora_da_contagem(nome)
         if not e["afeta_headcount"] and not _fora_da_contagem(nome):
             e["trocou_de_bucket"] = True
