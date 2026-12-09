@@ -848,6 +848,15 @@ function movimentacaoDoMes(mes){
     const L = m.log.slice().sort(porData);
     let fica = Math.abs(m.delta) >= 0.01 ? L.filter(mexe) : [L[0]];
     if (!fica.length) fica = L;   // nenhuma explica o Δ: não há o que separar
+    /* Embrião que entra com valor: o Δ é da ENTRADA. O JAVA DA PAO GRANDE X XODO
+       PORTEIRA AZUL 29/08/2026 RECEP 517 (nov/26) tem a venda de 50% no V Leilão,
+       lançada antes, quando o embrião ainda valia R$ 0, e o "ENTROU NO PLANTEL
+       CONFIRMADO COM 60 DIAS"; os +R$ 75.000 são a entrada dos 50% que ficaram, e
+       a venda vira item próprio, sem Δ. */
+    if (fica.length > 1) {
+      const ent = fica.filter(x => /ENTR(?:OU|ARAM)\s+NO\s+PLANTEL|INSERID/.test(norm(x.ocorrencia)));
+      if (ent.length === 1 && (m.entrou || !m.valor_ant)) fica = ent;
+    }
     m.log = fica;
     for (const x of L) if (!fica.includes(x)) soltas.push([m.chave_linha, x]);
   }
@@ -920,6 +929,8 @@ function movimentacaoDoMes(mes){
        ocorrência é de quem já saiu (a entrega do vendido), e com movimentação a
        variação já está nela */
     const semEfeito = itens.some(fala) && !soSocios && !!(l && q) && !comMov.has(k);
+    // fala em cota/valor/venda e o animal teve movimentação: sem palpite, alguém olha
+    const classifica = mexe(x) && comMov.has(k) && !soSocios;
     movs.push({
       // a primeira ocorrência solta do animal mantém a chave de antes (`k#log`)
       chave: nSoltas[k] === 1 ? `${k}#log` : `${k}#log${nSoltas[k]}`, chave_linha: k, linha: l,
@@ -931,7 +942,8 @@ function movimentacaoDoMes(mes){
       no_escopo: true, so_log: true, com_mov: comMov.has(k) || null,
       local_atual: l && x.tipo === 'local' ? l[ixl.local] : '',
       log_sem_efeito: semEfeito || null, so_socios: (itens.some(fala) && soSocios) || null,
-      delta: 0, delta_carla: 0, delta_ce: 0, sugestao: semEfeito ? null : 'sem_efeito', log: itens, evento: null,
+      delta: 0, delta_carla: 0, delta_ce: 0, sugestao: semEfeito || classifica ? null : 'sem_efeito',
+      log: itens, evento: null,
     });
   }
   /* Mesma ordem do arquivo importado (Arthur, 23/11/2026): primeiro pela posição
