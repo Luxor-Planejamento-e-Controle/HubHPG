@@ -843,23 +843,45 @@ function movimentacaoDoMes(mes){
     .test(norm(x.ocorrencia).replace(STATUS_VENDIDO, ''));
   const porData = (x, y) => new Date(x.data) - new Date(y.data) || x.ord - y.ord;
   const soltas = [];   // [chave da linha, ocorrência] que vão virar item próprio
+  const extras = [];   // segundo evento de movimentação partida (entrada + venda)
   for (const m of movs) {
     if (m.chave !== m.chave_linha || (m.log || []).length < 2) continue;
     const L = m.log.slice().sort(porData);
     let fica = Math.abs(m.delta) >= 0.01 ? L.filter(mexe) : [L[0]];
     if (!fica.length) fica = L;   // nenhuma explica o Δ: não há o que separar
-    /* Embrião que entra com valor: o Δ é da ENTRADA. O JAVA DA PAO GRANDE X XODO
-       PORTEIRA AZUL 29/08/2026 RECEP 517 (nov/26) tem a venda de 50% no V Leilão,
-       lançada antes, quando o embrião ainda valia R$ 0, e o "ENTROU NO PLANTEL
-       CONFIRMADO COM 60 DIAS"; os +R$ 75.000 são a entrada dos 50% que ficaram, e
-       a venda vira item próprio, sem Δ. */
+    /* Embrião que entra com valor e é vendido no mesmo mês: entrada e venda são
+       dois eventos (Arthur, 09/12/2026). O JAVA DA PAO GRANDE X XODO PORTEIRA AZUL
+       29/08/2026 RECEP 517 (nov/26) estava a 100% sem valor, "ENTROU NO PLANTEL
+       CONFIRMADO COM 60 DIAS" a R$ 150.000 e teve 50% vendidos no V Leilão: a
+       entrada é +R$ 150.000 (a cota de antes da venda pelo valor de entrada) e a
+       venda −R$ 75.000, que somam os +R$ 75.000 do mês. Desde EVENTOS_DESDE; antes
+       disso o Δ inteiro fica na entrada e a outra ocorrência sai sem Δ. */
     if (fica.length > 1) {
       const ent = fica.filter(x => /ENTR(?:OU|ARAM)\s+NO\s+PLANTEL|INSERID/.test(norm(x.ocorrencia)));
-      if (ent.length === 1 && (m.entrou || !m.valor_ant)) fica = ent;
+      if (ent.length === 1 && (m.entrou || !m.valor_ant)) {
+        const outras = fica.filter(x => x !== ent[0]);
+        const estava = outras.length === 1 && /ESTAVA\s+([\d.,]+)\s*%/.exec(norm(outras[0].ocorrencia));
+        const antes = m.cota_ant || (estava ? num(estava[1]) / 100 : 0);
+        if (mes >= EVENTOS_DESDE && outras.length === 1 && antes > 0 && m.valor_atual > 0
+            && Math.abs(antes - m.cota_atual) > 0.0005) {
+          const fC = m.delta_carla / m.delta, fE = m.delta_ce / m.delta;
+          const dEnt = +(antes * m.valor_atual - m.patr_ant).toFixed(2);
+          const dOut = +(m.delta - dEnt).toFixed(2);
+          extras.push({...m, chave: `${m.chave}#2`, delta: dOut,
+            delta_carla: +(dOut * fC).toFixed(2), delta_ce: +(dOut * fE).toFixed(2),
+            sugestao: classePelaPalavra(norm(outras[0].ocorrencia)) || (dOut < 0 ? 'venda' : 'compra'),
+            log: outras, evento: null, ev_ant: m.patr_ant + dEnt, ev_fim: m.patr_atual});
+          Object.assign(m, {delta: dEnt, delta_carla: +(dEnt * fC).toFixed(2), delta_ce: +(dEnt * fE).toFixed(2),
+            ev_ant: m.patr_ant, ev_fim: m.patr_ant + dEnt});
+          L.splice(L.indexOf(outras[0]), 1);   // é do item novo, não sai como solta
+        }
+        fica = ent;
+      }
     }
     m.log = fica;
     for (const x of L) if (!fica.includes(x)) soltas.push([m.chave_linha, x]);
   }
+  movs.push(...extras);
 
   /* TODA ocorrência do mês na lista do haras entra na fila (Arthur, 09/12/2026:
      "precisa estar tudo"). Antes só entravam as de local e as que falam em
