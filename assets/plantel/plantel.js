@@ -831,14 +831,52 @@ function movimentacaoDoMes(mes){
   const cobertas = new Set();
   for (const m of movs) for (const x of (m.log || [])) if (Number.isFinite(x.ord)) cobertas.add(x.ord);
   const comMov = new Set(movs.map(m => m.chave_linha));
+  /* De quem é a ocorrência solta. O achaNome aceitava prefixo de 25 letras com
+     um dos lados curto, e aí "LOTERIA DA PAO GRANDE X ENCANTADO DO AGROTEXAS
+     01/11/2025 RECEP 442" (o embrião que nasceu e virou QUINTUS em out/26) caía
+     na égua LOTERIA DA PAO GRANDE. Aqui vale: nome igual (deste mês ou do
+     anterior); igual sem DO/DA/DE e sem espaço — o log escreve "ORFEU DO MH2 DA
+     PAO GRANDE" e a planilha "ORFEU MH2 DA PAO GRANDE"; ou prefixo de 25 com os
+     DOIS nomes longos, que é o nome truncado. Fora disso a ocorrência fica com o
+     nome do log, sem linha — na fila do mesmo jeito. */
+  const solto = s => s.replace(/\b(?:D[AEO]S?|E)\b/g, '').replace(/[^A-Z0-9]/g, '');
+  const idxLog = {}, idxSolto = {};
+  const poe = (nome, k) => {
+    if (!(nome in idxLog)) idxLog[nome] = k;
+    const s = solto(nome);
+    idxSolto[s] = s in idxSolto && idxSolto[s] !== k ? null : k;
+  };
+  for (const par of efet) poe(norm(par.l[par.ix.nome]), chaveCom(par.l, par.ix));
+  for (const par of efetAnt) { const k = chaveCom(par.l, par.ix); poe(norm(par.l[par.ix.nome]), ponte[k] || k); }
+  const chaveDoLog = nome => {
+    if (idxLog[nome]) return idxLog[nome];
+    if (idxSolto[solto(nome)]) return idxSolto[solto(nome)];
+    if (nome.length >= 25) {
+      const c = [...new Set(Object.entries(idxLog).filter(([n]) => n.length >= 25
+        && (n.startsWith(nome.slice(0, 25)) || nome.startsWith(n.slice(0, 25)))).map(([, k]) => k))];
+      if (c.length === 1) return c[0];
+    }
+    return `LOG:${nome}`;
+  };
   const soLog = new Map();
   for (const x of log) {
     if (cobertas.has(x.ord)) continue;
-    const k = achaNome(norm(x.produto), idxAtual) || `LOG:${norm(x.produto)}`;
+    const k = chaveDoLog(norm(x.produto));
     if (!soLog.has(k)) soLog.set(k, []);
     soLog.get(k).push(x);
   }
   for (const [k, itens] of soLog) {
+    /* o animal tem UMA movimentação: a ocorrência é dela. O ORFEU MH2 DA PAO
+       GRANDE de out/26 desceu de 48,8% para 23,8% em duas vendas lançadas como
+       "ORFEU DO MH2" — a venda de −R$ 29.940 ficava só com as trocas de local e as
+       duas vendas iam para um item à parte. Com mais de uma (eventos separados),
+       a ocorrência que não é de nenhum evento fica num item próprio. */
+    const doAnimal = movs.filter(m => m.chave_linha === k);
+    if (doAnimal.length === 1) {
+      doAnimal[0].log = [...(doAnimal[0].log || []), ...itens]
+        .sort((x, y) => new Date(x.data) - new Date(y.data) || x.ord - y.ord);
+      continue;
+    }
     const pb = B[k], l = pb ? pb.l : null, ixl = pb ? pb.ix : ix;
     const q = l ? num(l[ixl.cota]) : 0, v = l ? num(l[ixl.valor]) : 0;
     const dono = l ? donoDaLinha(l, ixl) : null;
