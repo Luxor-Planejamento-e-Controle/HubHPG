@@ -673,10 +673,23 @@ function movimentacaoDoMes(mes){
        no V6 de out/26 com o valor zerado — o haras corrigindo a planilha — e virava
        "reavaliação" de R$ 0 que não existiu. */
     if (!q0 && !q1 && !ehRecep) continue;
-    if (Math.abs(p1 - p0) < 0.01 && !ren && !mudouStatus && !mudouLocal && !nasceu && !trocouDono
-        && !mexeuRecep && a && b) continue;
-
     const linha = b || a, ixL = b ? ixb : ixa;
+    let itensLog = logPorNome[chaveLog(linha[ixL.nome])]
+      || (ren ? logPorNome[chaveLog(ren.para)] : []) || [];
+    /* renome lançado sob o nome antigo fica fora do log do nome novo; sem ele a
+       ficha não mostra que o animal trocou de nome */
+    if (ren && ren.item && !itensLog.includes(ren.item)) {
+      itensLog = [...itensLog, ren.item].sort((x, y) => new Date(x.data) - new Date(y.data));
+    }
+    /* eventos do log na ordem em que aconteceram (ver eventosEmOrdem): só para
+       animal que já era nosso, com valor, nos dois meses — entrada e saída do
+       plantel seguem pelo sugere() */
+    const cad = mes >= EVENTOS_DESDE && a && b && q0 > 0 && v0 > 0 && !ehRecep
+      ? eventosEmOrdem(itensLog, q0, v0, q1) : null;
+    // eventos que se anulam (50% -> 100% -> 50%) não deixam o animal sumir do mês
+    if (Math.abs(p1 - p0) < 0.01 && !ren && !mudouStatus && !mudouLocal && !nasceu && !trocouDono
+        && !mexeuRecep && a && b && !(cad && cad.evs.length)) continue;
+
     const dono = donoDaLinha(linha, ixL);
     const donoAnt = a ? donoDaLinha(a, ixa) : dono;
     /* Trocar de dono MOVE patrimônio: animal que era da Carla e virou 'nenhum'
@@ -686,13 +699,6 @@ function movimentacaoDoMes(mes){
     const emCE = dn => ['hpg', 'eduardo'].includes(dn);
     const deltaCarla = +(noEsc(dono, p1) - noEsc(donoAnt, p0)).toFixed(2);
     const deltaCE = +((emCE(dono) ? p1 : 0) - (emCE(donoAnt) ? p0 : 0)).toFixed(2);
-    let itensLog = logPorNome[chaveLog(linha[ixL.nome])]
-      || (ren ? logPorNome[chaveLog(ren.para)] : []) || [];
-    /* renome lançado sob o nome antigo fica fora do log do nome novo; sem ele a
-       ficha não mostra que o animal trocou de nome */
-    if (ren && ren.item && !itensLog.includes(ren.item)) {
-      itensLog = [...itensLog, ren.item].sort((x, y) => new Date(x.data) - new Date(y.data));
-    }
     const comum = {
       /* `chave` é sobrescrita nos eventos (`k#1`, `k#1r`, `k#resto`), e quem
          precisa saber que as duas são do MESMO animal fica sem saber. Cota é um
@@ -714,11 +720,11 @@ function movimentacaoDoMes(mes){
        sem recalcular dono */
     const fatiaCarla = (p1 - p0) ? deltaCarla / (p1 - p0) : (dono === 'hpg' ? 1 : 0);
     const fatiaCE = (p1 - p0) ? deltaCE / (p1 - p0) : (emCE(dono) ? 1 : 0);
-    const empurra = (chave, delta, sugestao, log, rotulo) => movs.push({
+    const empurra = (chave, delta, sugestao, log, rotulo, extra) => movs.push({
       ...comum, chave, delta: +delta.toFixed(2),
       delta_carla: +(delta * fatiaCarla).toFixed(2),
       delta_ce: +(delta * fatiaCE).toFixed(2),
-      sugestao, log, evento: rotulo || null,
+      sugestao, log, evento: rotulo || null, ...(extra || {}),
     });
 
     /* Um movimento por EVENTO do log, quando o log explica a variação inteira.
@@ -733,33 +739,21 @@ function movimentacaoDoMes(mes){
        conjunto, e o mês costuma trazer as duas pernas na mesma linha. */
     const recep = ehLinhaReceptoras(linha[ixL.nome])
       ? pernasDasReceptoras(itensLog, p1 - p0) : null;
+    /* desde EVENTOS_DESDE: a corrente do log em ordem, sempre que ela dá mais de
+       um movimento. Um movimento só segue pelo caminho de antes (sugere()), que
+       conhece status, categoria e histórico, e mantém a chave da linha. */
+    const pelaOrdem = cad ? movsDaCorrente(cad, k, hist, p0, p1, itensLog) : [];
     const evs = eventosDoMes(itensLog, q0, q1, v1 || v0);
     if (recep) {
       recep.forEach((perna, i) =>
         empurra(`${k}#r${i + 1}`, perna.valor, perna.classe, [perna.item], perna.rotulo));
+    } else if (pelaOrdem.length > 1) {
+      for (const x of pelaOrdem) empurra(x.chave, x.delta, x.classe, x.log, x.rotulo, x.extra);
     } else if (evs && evs.length) {
       let somado = 0;
       evs.forEach((e, i) => {
-        const oc = norm(e.oc);
-        /* Cancelamento primeiro, depois a PALAVRA, e só então o sinal.
-
-           O cancelamento tem de vir antes porque a cota voltando parece compra
-           em qualquer leitura de sinal, e nem sempre é: a PEDRITA de julho é
-           estorno da venda de março (mesmo ano) e o mapa não lança compra
-           nenhuma no mês.
-
-           A palavra vem antes do sinal porque doação tem as duas direções: a
-           mesma PEDRITA RECEBEU 25% de doação (+R$ 7.500) e o mapa lança isso
-           em "Baixas por Morte/Doação" com sinal positivo. */
+        const cls = classeDoEvento(e, hist, false);
         const compra = e.dCota > 0;
-        const canc = cancelamento(oc);
-        /* compra nossa cancelada é estorno da compra (negativa), como no
-           sugere(); sem esta linha o sinal a fazia virar venda */
-        const cls = (canc && canc.sentido === 'volta'
-                      && classeDoCancelamento([{data: e.data, ocorrencia: e.oc}], hist))
-          || (canc && canc.tipo === 'compra' && canc.sentido === 'sai' ? 'compra' : null)
-          || classePelaPalavra(oc)
-          || (compra ? 'compra' : 'venda');
         const umLog = [{data: e.data, ocorrencia: e.texto, ord: e.ord}];
         if (cls === 'compra' && e.preco && compra) {   // compra cancelada (cota sai) não tem preço pago
           /* compra entra pelo PREÇO PAGO; a diferença contra o valor da fatia é
@@ -1101,6 +1095,133 @@ function eventosDoMes(itensLog, q0, q1, valor){
     const dCota = p.para - p.de;
     return {...p, dCota, valorFatia: dCota * valor};
   });
+}
+
+/* Classe de um evento de cota: cancelamento primeiro, depois a PALAVRA, e só
+   então o sinal.
+
+   O cancelamento tem de vir antes porque a cota voltando parece compra em
+   qualquer leitura de sinal, e nem sempre é: a PEDRITA de julho é estorno da
+   venda de março (mesmo ano) e o mapa não lança compra nenhuma no mês.
+
+   A palavra vem antes do sinal porque doação tem as duas direções: a mesma
+   PEDRITA RECEBEU 25% de doação (+R$ 7.500) e o mapa lança isso em "Baixas por
+   Morte/Doação" com sinal positivo.
+
+   `estrito` (corrente em ordem, desde nov/26): "VENDIDO" com a cota SUBINDO não
+   é venda nossa. A LOUCURA DA PAO GRANDE X FIGO DO YURI (EDUARDO) foi de 50% a
+   100% "POIS FOI VENDIDO ANTES DE NASCER (COMBINADO)" — a metade da Carla
+   passando para o Eduardo — e a palavra sugeria venda de +R$ 37.500. Sem
+   sugestão, quem classifica decide. */
+function classeDoEvento(e, hist, estrito){
+  const oc = norm(e.oc);
+  const compra = e.dCota > 0;
+  const canc = cancelamento(oc);
+  /* compra nossa cancelada é estorno da compra (negativa), como no sugere();
+     sem esta linha o sinal a fazia virar venda */
+  const peloCanc = (canc && canc.sentido === 'volta'
+                     && classeDoCancelamento([{data: e.data, ocorrencia: e.oc}], hist))
+    || (canc && canc.tipo === 'compra' && canc.sentido === 'sai' ? 'compra' : null);
+  if (peloCanc) return peloCanc;
+  const pal = classePelaPalavra(oc);
+  if (estrito && pal === 'venda' && compra) return null;
+  return pal || (compra ? 'compra' : 'venda');
+}
+
+/* ---------- eventos do mês na ORDEM do log (desde nov/26) ----------
+
+   Os eventos do mês são SEMPRE separados, e cada um vale pelo valor que o
+   animal tinha quando aconteceu (Arthur, 09/12/2026).
+
+   A JAVA DA PAO GRANDE de nov/26 teve venda de 50% em 16/11, valendo
+   R$ 2.000.000, e reavaliação para R$ 3.600.000 em 30/11. São venda −1.000.000
+   e reavaliação +800.000 nos 50% que ficaram. O eventosDoMes acima não lia
+   "PARA 50% - ESTAVA 100%" e a linha virava −200.000 de venda (o líquido); e,
+   lendo, valeria a venda pelo valor do FIM do mês — reavaliação antes da venda
+   (+1.600.000 e −1.800.000).
+
+   A LOUCURA DA PAO GRANDE X FIGO DO YURI (EDUARDO) foi de 50% a 100% e voltou
+   a 50% na venda do leilão, no mesmo dia. Pelo líquido não mudou nada, e a fila
+   acusava "o haras esqueceu a cota".
+
+   A corrente parte da linha do mês anterior (cota e valor da planilha) e anda
+   pelo log em ordem de data e de posição na aba: mudança de cota vale
+   Δcota × valor do momento; mudança de valor vale cota do momento × Δvalor. O
+   "ESTAVA" do texto não entra — a régua é a planilha. Se a corrente não chega
+   à cota da planilha do mês, o log não explica o mês e devolve null (fica o
+   caminho de antes, com o aviso de cota que o haras não mexeu). Valor que muda
+   sem ocorrência vira resíduo de reavaliação.
+
+   Antes de nov/26 nada disto roda: mês fechado não muda de número. */
+const EVENTOS_DESDE = '2026-11';
+const RX_PCT_PARA = /(?:PORCENTAGEM|COTA|\bA\s+%)\s+PARA\s+([\d.,]+)\s*%/g;
+const RX_COTA_DE_PARA_G = new RegExp(RX_COTA_DE_PARA.source, 'g');
+const RX_VALOR_PARA = /VALOR\s+(?:DE\s+R\s*\$\s*[\d.,]+\s+)?PARA\s+R\s*\$\s*([\d.,]+)/g;
+
+function eventosEmOrdem(itensLog, q0, v0, q1){
+  if (!itensLog || !itensLog.length) return null;
+  const quando = x => {
+    const d = x.data instanceof Date ? x.data : new Date(x.data);
+    return isNaN(d) ? 0 : d.getTime();
+  };
+  const its = [...itensLog].sort((x, y) => (quando(x) - quando(y)) || ((x.ord ?? 0) - (y.ord ?? 0)));
+  let q = q0, v = v0;
+  const evs = [];
+  for (const it of its) {
+    const oc = norm(it.ocorrencia);
+    // uma ocorrência pode trazer cota e valor: valem na ordem em que aparecem no texto
+    const achados = [
+      ...[...oc.matchAll(RX_PCT_PARA)].map(m => ({pos: m.index, tipo: 'cota', para: _num(m[1]) / 100})),
+      ...[...oc.matchAll(RX_COTA_DE_PARA_G)].map(m => ({pos: m.index, tipo: 'cota', para: _num(m[2]) / 100})),
+      ...[...oc.matchAll(RX_VALOR_PARA)].map(m => ({pos: m.index, tipo: 'valor', para: _num(m[1])})),
+    ].filter(x => isFinite(x.para)).sort((x, y) => x.pos - y.pos);
+    for (const x of achados) {
+      const antes = q * v, dCota = x.tipo === 'cota' ? x.para - q : 0;
+      if (x.tipo === 'cota') q = x.para; else v = x.para;
+      const depois = q * v;
+      // o mesmo % lido por duas regras, ou cota mudando com valor zero: não move nada
+      if (Math.abs(depois - antes) < 0.01) continue;
+      evs.push({tipo: x.tipo, oc, data: it.data, texto: it.ocorrencia, ord: it.ord, dCota,
+                valorFatia: depois - antes, ev_ant: antes, ev_fim: depois,
+                preco: x.tipo === 'cota' ? precoDeclarado(oc) : null});
+    }
+  }
+  if (!evs.length || Math.abs(q - q1) > 0.0005) return null;
+  return {evs, q, v};
+}
+
+/* Os movimentos da corrente: um por evento (compra com preço declarado abre a
+   reavaliação da diferença, como no eventosDoMes), mais o resíduo do valor que
+   mudou sem ocorrência. A soma é sempre o delta da linha. */
+function movsDaCorrente(cad, k, hist, p0, p1, itensLog){
+  const out = [];
+  let somado = 0;
+  cad.evs.forEach((e, i) => {
+    const umLog = [{data: e.data, ocorrencia: e.texto, ord: e.ord}];
+    const ch = `${k}#${i + 1}`;
+    if (e.tipo === 'valor') {
+      out.push({chave: ch, delta: e.valorFatia, classe: 'reavaliacao', log: umLog,
+                rotulo: 'mudança de valor no log', extra: {ev_ant: e.ev_ant, ev_fim: e.ev_fim}});
+    } else {
+      const cls = classeDoEvento(e, hist, true);
+      if (cls === 'compra' && e.preco && e.dCota > 0) {
+        out.push({chave: ch, delta: e.preco, classe: 'compra', log: umLog, rotulo: 'compra pelo preço pago',
+                  extra: {ev_ant: e.ev_ant, ev_fim: e.ev_ant + e.preco}});
+        const ajuste = e.valorFatia - e.preco;
+        if (Math.abs(ajuste) >= 1) out.push({chave: ch + 'r', delta: ajuste, classe: 'reavaliacao', log: umLog,
+          rotulo: 'diferença entre o preço pago e o valor de cota',
+          extra: {ev_ant: e.ev_ant + e.preco, ev_fim: e.ev_fim}});
+      } else {
+        out.push({chave: ch, delta: e.valorFatia, classe: cls, log: umLog, rotulo: null,
+                  extra: {ev_ant: e.ev_ant, ev_fim: e.ev_fim}});
+      }
+    }
+    somado += e.valorFatia;
+  });
+  const resto = (p1 - p0) - somado;
+  if (Math.abs(resto) >= 1) out.push({chave: `${k}#resto`, delta: resto, classe: 'reavaliacao', log: itensLog,
+    rotulo: 'variação de valor que o log não explica', extra: {ev_ant: p0 + somado, ev_fim: p1}});
+  return out;
 }
 
 /* ---------- as duas pernas do mês das receptoras ----------
@@ -2337,21 +2458,24 @@ function detalheMov(m, fin){
     ? `${deltas.length ? deltas.map(([r]) => r).join(', ') : 'valor'} mudou entre as planilhas`
       + ` · sem ocorrência no log de ${rotMes(ST.mes)}`
     : '';
+  const ev = m.ev_ant != null;
 
   return `<div class="ficha-meta">${[m.categoria, m.sufixo, ATRIB[m.dono]].filter(Boolean).map(esc).join(' · ')}</div>
     ${!deltas.length ? '' : `<dl class="ficha-mudou">${deltas.map(([r, v]) =>
       `<dt>${r}</dt><dd>${v}</dd>`).join('')}</dl>`}
     <!-- a conta do animal: de onde saiu, o que mexeu, onde parou. Patrimônio é
          cota × valor + comissão, por isso ele não é o "valor" da linha acima -->
+    <!-- evento da corrente (eventosEmOrdem): a conta é a do evento, não a do mês -->
     <div class="ficha-conta">
-      <span><i>valor inicial</i><b>${rs(m.patr_ant)}</b></span>
+      <span><i>${ev ? 'antes do evento' : 'valor inicial'}</i><b>${rs(ev ? m.ev_ant : m.patr_ant)}</b></span>
       <span class="seta-conta">→</span>
       <span><i>movimentação</i><b class="${clsN(m.delta)}">${rs(m.delta)}</b></span>
       <span class="seta-conta">→</span>
-      <span><i>valor final</i><b>${rs(m.patr_atual)}</b></span>
-      ${m.cota_atual ? `<span class="conta-obs">${pct(m.cota_atual)} de ${rs(m.valor_atual)}</span>` : ''}
+      <span><i>${ev ? 'depois do evento' : 'valor final'}</i><b>${rs(ev ? m.ev_fim : m.patr_atual)}</b></span>
+      ${m.cota_atual ? `<span class="conta-obs">${ev ? 'fim do mês: ' : ''}${pct(m.cota_atual)} de ${rs(m.valor_atual)}</span>` : ''}
     </div>
     ${(m.log || []).map(l => `<p class="ficha-log">${dataBR(l.data)} · ${esc(l.ocorrencia)}</p>`).join('')}
+    ${!m.evento ? '' : `<p class="ficha-log sem-log">${esc(m.evento)}</p>`}
     ${!origem ? '' : `<p class="ficha-log sem-log">${esc(origem)}</p>`}
     ${graves.map(g => `<p class="ficha-aviso grave">⚠ ${esc(g)}</p>`).join('')}
     ${!fin ? '' : `<p class="ficha-aviso">financeiro: venda de ${isoBR(fin.emissao)} (${esc(fin.pessoas.join(', '))})
