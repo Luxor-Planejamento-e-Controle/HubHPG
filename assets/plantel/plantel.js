@@ -195,12 +195,33 @@ function lerArquivo(buf, nomeArquivo){
       const iProd = idxDe(c, ['PRODUTO']), iData = idxDe(c, ['DATA']), iOc = idxDe(c, ['OCORRENCIA']);
       if (iProd >= 0 && iData >= 0 && iOc >= 0) {
         log = m.slice(iC + 1)
-          .filter(r => r && r[iProd] && r[iData] instanceof Date)
-          .map(r => ({produto: String(r[iProd]).trim(), data: r[iData], ocorrencia: String(r[iOc] || '').trim()}));
+          .map(r => r && r[iProd] ? {r, data: dataDoLog(r[iData])} : null)
+          .filter(x => x && x.data)
+          .map(({r, data}) => ({produto: String(r[iProd]).trim(), data, ocorrencia: String(r[iOc] || '').trim()}));
       }
     }
   }
   return {arquivo: nomeArquivo, cab, ix, linhas, log, temSplit: ix.hpgCota >= 0};
+}
+
+/* Data da ocorrência na aba MOVIMENTAÇÕES. Toda linha da lista do haras tem de
+   chegar ao hub (Arthur, 09/12/2026), e a coluna nem sempre vem como data: no
+   arquivo de nov/26 o "VENDAS CANCELADAS PARA CAIO HENRIQUE..." do LATINO DA PAO
+   GRANDE (CARLA), de 31/10/2026, está como o número 46326 (serial do Excel), e
+   quatro embriões de jun/26 vêm como o texto "31/06/2026". O leitor só aceitava
+   Date e essas linhas sumiam do log sem aviso. Serial vira data; texto
+   dd/mm/aaaa também, com o dia limitado ao fim do mês (31/06 fica 30/06). */
+function dataDoLog(v){
+  if (v instanceof Date) return isNaN(v) ? null : v;
+  if (typeof v === 'number' && v > 20000 && v < 80000) {
+    const d = new Date(1899, 11, 30 + Math.floor(v));
+    return isNaN(d) ? null : d;
+  }
+  const t = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\s*$/.exec(v == null ? '' : String(v));
+  if (!t) return null;
+  const ano = +t[3], mes = +t[2], dia = +t[1];
+  if (mes < 1 || mes > 12 || dia < 1) return null;
+  return new Date(ano, mes - 1, Math.min(dia, new Date(ano, mes, 0).getDate()));
 }
 
 /* mês de referência: pelo nome do arquivo (MES_26 ou "(Jul 2026)"), senão pergunta */
@@ -798,27 +819,38 @@ function movimentacaoDoMes(mes){
      ou o haras esqueceu a cota. */
   const fala = x => x.tipo === 'financeira'
     && ((cancelamento(x.ocorrencia) || {}).tipo || classePelaPalavra(x.ocorrencia) || /COMPR/.test(norm(x.ocorrencia)));
+  /* TODA ocorrência do mês na lista do haras entra na fila (Arthur, 09/12/2026:
+     "precisa estar tudo"). Antes só entravam as de local e as que falam em
+     compra/venda/cancelamento, e ainda saíam as de animal com cota 0 e as sem
+     linha na planilha. Em nov/26 nove ocorrências ficavam fora da fila — a troca
+     de VENDIDO PENDENTE DE SAÍDA para VENDIDO E ENTREGUE (LEVADA, PARADIGMA NADIA,
+     OLGA, OMEGA, PARIS) e as duas dos embriões confirmados com 60 dias — e só
+     apareciam na Conciliação como "log sem efeito". A conta agora é por
+     ocorrência: a que não está no log de nenhuma movimentação vira uma, sem
+     efeito no patrimônio. */
+  const cobertas = new Set();
+  for (const m of movs) for (const x of (m.log || [])) if (Number.isFinite(x.ord)) cobertas.add(x.ord);
   const comMov = new Set(movs.map(m => m.chave_linha));
   const soLog = new Map();
   for (const x of log) {
-    const fin = fala(x);
-    if (x.tipo !== 'local' && !fin) continue;
+    if (cobertas.has(x.ord)) continue;
     const k = achaNome(norm(x.produto), idxAtual) || `LOG:${norm(x.produto)}`;
-    if (comMov.has(k)) continue;
-    if (fin && !B[k]) continue;   // sem a linha não há o que comparar (fica na Conciliação)
     if (!soLog.has(k)) soLog.set(k, []);
     soLog.get(k).push(x);
   }
   for (const [k, itens] of soLog) {
     const pb = B[k], l = pb ? pb.l : null, ixl = pb ? pb.ix : ix;
     const q = l ? num(l[ixl.cota]) : 0, v = l ? num(l[ixl.valor]) : 0;
-    if (l && !q) continue;   // animal com cota 0 não é nosso: ocorrência dele não é movimentação
     const dono = l ? donoDaLinha(l, ixl) : null;
     /* Ocorrência que só mexe na COLUNA DE SÓCIOS não muda a nossa cota: a do LATINO
        (EDUARDO) em out/26 tira os quatro compradores da coluna, e a cota cancelada
        voltou toda para a linha (CARLA). Entra na fila como sem efeito, sem alarme. */
     const soSocios = itens.filter(fala).every(x => /COLUNA\s+D[EO]S?\s+SOCIO/.test(norm(x.ocorrencia)));
-    const semEfeito = itens.some(fala) && !soSocios;
+    /* o alarme "fala em movimentação e a planilha não mudou" só vale para animal
+       nosso (cota > 0) que não teve movimentação nenhuma no mês: com cota 0 a
+       ocorrência é de quem já saiu (a entrega do vendido), e com movimentação a
+       variação já está nela */
+    const semEfeito = itens.some(fala) && !soSocios && !!(l && q) && !comMov.has(k);
     movs.push({
       chave: `${k}#log`, chave_linha: k, linha: l,
       nome: l ? l[ixl.nome] : itens[0].produto, sufixo: l ? l[ixl.sufixo] : '',
@@ -826,7 +858,7 @@ function movimentacaoDoMes(mes){
       cota_ant: q, cota_atual: q, valor_ant: v, valor_atual: v, patr_ant: q * v, patr_atual: q * v,
       entrou: false, saiu: false, renome: null, dono_ant: dono, mudou_dono: null,
       mudou_status: null, mudou_local: null, mudou_categoria: null, posterior: null,
-      no_escopo: true, so_log: true,
+      no_escopo: true, so_log: true, com_mov: comMov.has(k) || null,
       local_atual: l && itens.some(x => x.tipo === 'local') ? l[ixl.local] : '',
       log_sem_efeito: semEfeito || null, so_socios: (itens.some(fala) && soSocios) || null,
       delta: 0, delta_carla: 0, delta_ce: 0, sugestao: semEfeito ? null : 'sem_efeito', log: itens, evento: null,
@@ -2452,6 +2484,12 @@ function detalheMov(m, fin){
     ? `só no log de ${rotMes(ST.mes)}: a ocorrência só altera a coluna de sócios — cota e valor iguais`
     : m.log_sem_efeito
     ? `só no log de ${rotMes(ST.mes)}: cota e valor iguais aos do mês anterior`
+    : m.so_log && !m.linha
+    ? `só no log de ${rotMes(ST.mes)}: a ocorrência não corresponde a nenhuma linha da planilha`
+    : m.so_log && m.com_mov
+    ? `ocorrência de ${rotMes(ST.mes)} fora das movimentações do animal: sem efeito no patrimônio`
+    : m.so_log && !m.cota_atual
+    ? `só no log de ${rotMes(ST.mes)}: animal com cota 0 — a ocorrência não mexe no patrimônio`
     : m.so_log
     ? `só no log de ${rotMes(ST.mes)}: a planilha do mês anterior já trazia a mudança`
     : !(m.log || []).length
@@ -2579,8 +2617,9 @@ function subConciliacao(){
      cobria todo animal e alguém tinha de escolher entre Carla e Eduardo. Com o
      dono vindo do sufixo, não há o que escolher. */
   const semLog = mv.movs.filter(m => !m.log.length && Math.abs(m.delta) >= 1 && (m.no_escopo || m.dono));
-  const logSemEfeito = mv.log.filter(l => l.tipo === 'financeira' &&
-    !mv.movs.some(m => norm(m.nome) === norm(l.produto)));
+  /* Saiu o "log sem efeito": desde 09/12/2026 toda ocorrência do mês vira
+     movimentação na fila (ver o fim de movimentacaoDoMes), então não sobra
+     ocorrência solta para listar à parte — ela entra aqui quando é registrada. */
   /* A divisão é essa — Movimentações é a FILA do que falta decidir; Conciliação
      é onde o mês fechado fica à vista: tudo que já foi registrado, mais os
      cruzamentos entre as duas fontes (movimento que o log não menciona,
@@ -2637,8 +2676,6 @@ function subConciliacao(){
       det: `<p class="ficha-log">${esc(oQueAPlanilhaDizia(ST.mes, x.chave.split('#')[0]))}</p>${
         x.nota ? `<p class="ficha-log">motivo: ${esc(x.nota)}</p>` : ''}${trancado ? ''
         : `<div class="conc-acoes"><button type="button" data-restaura="${esc(x.chave)}">restaurar</button></div>`}`})),
-    ...logSemEfeito.map((l, i) => ({k: 'log:' + i, nome: l.produto, cls: tag('log sem efeito'),
-      det: `<p class="ficha-log">${dataBR(l.data)} · ${esc(l.ocorrencia)}</p>`})),
   ];
   const totReg = linhas.filter(r => r.conta).reduce((s, r) => s + r.delta, 0);
   return `
