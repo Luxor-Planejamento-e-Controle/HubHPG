@@ -927,6 +927,20 @@ function movimentacaoDoMes(mes){
        ocorrência é de quem já saiu (a entrega do vendido), e com movimentação a
        variação já está nela */
     const semEfeito = itens.some(fala) && !soSocios && !!(l && q) && !comMov.has(k);
+    /* "ENTROU NO PLANTEL" sem Δ: a ficha tem de dizer POR QUE não é entrada. Em
+       nov/26 o haras relançou em 30/11 os embriões que já tinham entrado em
+       out/26 — JAVA X XODO RECEP 7 (16/10, R$ 180.000), LOTERIA X LATINO RECEP 526
+       e NINA X LATINO RECEP 77 (23/10) já estavam com valor na planilha de
+       outubro — e o JUSTICA X IMPERIO SAPECADO RECEP 476 entrou com cota 0, já
+       vendido. Contar de novo seria entrada em dobro. */
+    const entrada = /ADICIONAD\w*\s+NO\s+PLANTEL|ENTR(?:OU|ARAM)\s+NO\s+PLANTEL|INSERID/;
+    let jaEntrou = null;
+    if (entrada.test(norm(x.ocorrencia)) && A[k]) {
+      const ini = new Date(+mes.slice(0, 4), +mes.slice(5, 7) - 1, 1);
+      jaEntrou = (histPorNome[chaveLog(x.produto)] || [])
+        .filter(h => h.data < ini && entrada.test(norm(h.ocorrencia)))
+        .sort((p, r) => r.data - p.data)[0] || null;
+    }
     // fala em cota/valor/venda e o animal teve movimentação: sem palpite, alguém olha
     const classifica = mexe(x) && comMov.has(k) && !soSocios;
     movs.push({
@@ -939,6 +953,8 @@ function movimentacaoDoMes(mes){
       mudou_status: null, mudou_local: null, mudou_categoria: null, posterior: null,
       no_escopo: true, so_log: true, com_mov: comMov.has(k) || null,
       local_atual: l && x.tipo === 'local' ? l[ixl.local] : '',
+      ja_entrou: jaEntrou ? {data: jaEntrou.data, ocorrencia: jaEntrou.ocorrencia} : null,
+      entrou_vendido: (entrada.test(norm(x.ocorrencia)) && !!l && !q && !A[k]) || null,
       log_sem_efeito: semEfeito || null, so_socios: (itens.some(fala) && soSocios) || null,
       delta: 0, delta_carla: 0, delta_ce: 0, sugestao: semEfeito || classifica ? null : 'sem_efeito',
       log: itens, evento: null,
@@ -2564,6 +2580,11 @@ function detalheMov(m, fin){
     ? `só no log de ${rotMes(ST.mes)}: a ocorrência só altera a coluna de sócios — cota e valor iguais`
     : m.log_sem_efeito
     ? `só no log de ${rotMes(ST.mes)}: cota e valor iguais aos do mês anterior`
+    : m.ja_entrou
+    ? `entrada já contada antes: ${dataBR(m.ja_entrou.data)} · ${m.ja_entrou.ocorrencia} — `
+      + `a planilha de ${rotMes(mesAnterior(ST.mes))} já tinha ${pct(m.cota_ant)} de ${rs(m.valor_ant)}`
+    : m.entrou_vendido
+    ? `entrou no plantel com cota 0 (vendido antes de entrar): sem efeito no patrimônio`
     : m.so_log && !m.linha
     ? `só no log de ${rotMes(ST.mes)}: a ocorrência não corresponde a nenhuma linha da planilha`
     : m.so_log && m.com_mov
