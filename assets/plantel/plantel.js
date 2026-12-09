@@ -828,7 +828,38 @@ function movimentacaoDoMes(mes){
      apareciam na Conciliação como "log sem efeito". A conta agora é por
      ocorrência: a que não está no log de nenhuma movimentação vira uma, sem
      efeito no patrimônio. */
-  const cobertas = new Set();
+  /* UMA OCORRÊNCIA, UM ITEM (Arthur, 09/12/2026: a fila de nov/26 tinha 33 itens
+     para uma lista de 36 linhas). A movimentação única do animal levava no log
+     todas as ocorrências dele no mês, e a que não mexe no patrimônio sumia
+     dentro dela: o PERFUME DA PAO GRANDE (CARLA) tem a venda de 13/11 (cota 50%
+     -> 0) e a entrega de 18/11 (VENDIDO E ENTREGUE, local OUTROS), e só a venda
+     aparecia como item. Agora a movimentação fica com as ocorrências que
+     explicam o Δ dela e cada uma das outras vira um item próprio, sem efeito.
+     Movimentação sem Δ (troca de status, local, nascimento) fica com a primeira
+     ocorrência e as outras também saem. Evento da corrente (`k#1`...),
+     receptoras e resto já são uma ocorrência cada e não entram aqui. */
+  const STATUS_VENDIDO = /\bVENDID[OA]\s+(?:E\s+ENTREGUE|PENDENTE(?:\s+DE)?\s+SAIDA)\b/g;
+  const mexe = x => /PORCENTAGEM|\bCOTA\b|\bVALOR\b|R\s*\$|ENTR(?:OU|ARAM)\s+NO\s+PLANTEL|INSERID|VEND|COMPR|DOA[CD]|DOOU|OBITO|MORT|MORREU|CANCEL|DEVOL|REPOSI|BAIXA/
+    .test(norm(x.ocorrencia).replace(STATUS_VENDIDO, ''));
+  const porData = (x, y) => new Date(x.data) - new Date(y.data) || x.ord - y.ord;
+  const soltas = [];   // [chave da linha, ocorrência] que vão virar item próprio
+  for (const m of movs) {
+    if (m.chave !== m.chave_linha || (m.log || []).length < 2) continue;
+    const L = m.log.slice().sort(porData);
+    let fica = Math.abs(m.delta) >= 0.01 ? L.filter(mexe) : [L[0]];
+    if (!fica.length) fica = L;   // nenhuma explica o Δ: não há o que separar
+    m.log = fica;
+    for (const x of L) if (!fica.includes(x)) soltas.push([m.chave_linha, x]);
+  }
+
+  /* TODA ocorrência do mês na lista do haras entra na fila (Arthur, 09/12/2026:
+     "precisa estar tudo"). Antes só entravam as de local e as que falam em
+     compra/venda/cancelamento, e ainda saíam as de animal com cota 0 e as sem
+     linha na planilha. Em nov/26 nove ocorrências ficavam fora da fila — a troca
+     de VENDIDO PENDENTE DE SAÍDA para VENDIDO E ENTREGUE (LEVADA, PARADIGMA NADIA,
+     OLGA, OMEGA, PARIS) e as duas dos embriões confirmados com 60 dias — e só
+     apareciam na Conciliação como "log sem efeito". */
+  const cobertas = new Set(soltas.map(([, x]) => x.ord));
   for (const m of movs) for (const x of (m.log || [])) if (Number.isFinite(x.ord)) cobertas.add(x.ord);
   const comMov = new Set(movs.map(m => m.chave_linha));
   /* De quem é a ocorrência solta. O achaNome aceitava prefixo de 25 letras com
@@ -858,25 +889,25 @@ function movimentacaoDoMes(mes){
     }
     return `LOG:${nome}`;
   };
-  const soLog = new Map();
   for (const x of log) {
     if (cobertas.has(x.ord)) continue;
     const k = chaveDoLog(norm(x.produto));
-    if (!soLog.has(k)) soLog.set(k, []);
-    soLog.get(k).push(x);
-  }
-  for (const [k, itens] of soLog) {
-    /* o animal tem UMA movimentação: a ocorrência é dela. O ORFEU MH2 DA PAO
-       GRANDE de out/26 desceu de 48,8% para 23,8% em duas vendas lançadas como
-       "ORFEU DO MH2" — a venda de −R$ 29.940 ficava só com as trocas de local e as
-       duas vendas iam para um item à parte. Com mais de uma (eventos separados),
-       a ocorrência que não é de nenhum evento fica num item próprio. */
+    /* Animal com UMA movimentação de Δ e a ocorrência mexe no patrimônio: é
+       dela. O ORFEU MH2 DA PAO GRANDE de out/26 desceu de 48,8% para 23,8% em
+       duas vendas lançadas como "ORFEU DO MH2": a venda de −R$ 29.940 ficava
+       só com as trocas de local e as duas vendas num item à parte. */
     const doAnimal = movs.filter(m => m.chave_linha === k);
-    if (doAnimal.length === 1) {
-      doAnimal[0].log = [...(doAnimal[0].log || []), ...itens]
-        .sort((x, y) => new Date(x.data) - new Date(y.data) || x.ord - y.ord);
+    if (mexe(x) && doAnimal.length === 1 && Math.abs(doAnimal[0].delta) >= 0.01) {
+      doAnimal[0].log = [...(doAnimal[0].log || []), x].sort(porData);
       continue;
     }
+    soltas.push([k, x]);
+  }
+  soltas.sort((a, b) => porData(a[1], b[1]));
+  const nSoltas = {};
+  for (const [k, x] of soltas) {
+    nSoltas[k] = (nSoltas[k] || 0) + 1;
+    const itens = [x];
     const pb = B[k], l = pb ? pb.l : null, ixl = pb ? pb.ix : ix;
     const q = l ? num(l[ixl.cota]) : 0, v = l ? num(l[ixl.valor]) : 0;
     const dono = l ? donoDaLinha(l, ixl) : null;
@@ -890,14 +921,15 @@ function movimentacaoDoMes(mes){
        variação já está nela */
     const semEfeito = itens.some(fala) && !soSocios && !!(l && q) && !comMov.has(k);
     movs.push({
-      chave: `${k}#log`, chave_linha: k, linha: l,
-      nome: l ? l[ixl.nome] : itens[0].produto, sufixo: l ? l[ixl.sufixo] : '',
+      // a primeira ocorrência solta do animal mantém a chave de antes (`k#log`)
+      chave: nSoltas[k] === 1 ? `${k}#log` : `${k}#log${nSoltas[k]}`, chave_linha: k, linha: l,
+      nome: l ? l[ixl.nome] : x.produto, sufixo: l ? l[ixl.sufixo] : '',
       categoria: l ? l[ixl.categoria] : '', status: l ? l[ixl.status] : '', dono,
       cota_ant: q, cota_atual: q, valor_ant: v, valor_atual: v, patr_ant: q * v, patr_atual: q * v,
       entrou: false, saiu: false, renome: null, dono_ant: dono, mudou_dono: null,
       mudou_status: null, mudou_local: null, mudou_categoria: null, posterior: null,
       no_escopo: true, so_log: true, com_mov: comMov.has(k) || null,
-      local_atual: l && itens.some(x => x.tipo === 'local') ? l[ixl.local] : '',
+      local_atual: l && x.tipo === 'local' ? l[ixl.local] : '',
       log_sem_efeito: semEfeito || null, so_socios: (itens.some(fala) && soSocios) || null,
       delta: 0, delta_carla: 0, delta_ce: 0, sugestao: semEfeito ? null : 'sem_efeito', log: itens, evento: null,
     });
