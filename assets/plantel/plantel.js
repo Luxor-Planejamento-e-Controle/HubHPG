@@ -134,6 +134,7 @@ const ST = {
   hcSel: {locais: new Set(['FAZENDA']), met: 'total', anosOff: new Set(), compor: 'local'},
   hcAbertos: new Set(), hcMesAberto: new Set(['media']), hcSecFechada: new Set(),
   hcCtx: null, hcChart: null,
+  concAbertos: new Set(),  // Conciliação: linhas com o detalhamento aberto ('mes|tipo:chave')
 };
 
 /* ---- sessão do hub ---- */
@@ -2287,8 +2288,11 @@ const ordMov = (m, i) => COLS_MOV[i][2] ? num(COLS_MOV[i][1](m)) : String(COLS_M
    botões saiu (Arthur, 21/09/2026): oito alvos do mesmo tamanho não são uma
    pergunta, são um teste de pontaria — e qualquer um deles gravava no clique,
    sem chance de rever. Agora é seleção + OK: a sugestão vem escolhida, trocar
-   é mexer no `<select>`, e só o OK grava. */
-function fichaMov(m, fin){
+   é mexer no `<select>`, e só o OK grava.
+
+   O corpo da ficha (o que mudou, a conta, o log, os avisos) é o detalhamento
+   que a Conciliação abre no clique da linha — por isso mora em detalheMov. */
+function detalheMov(m, fin){
   const deltas = [];
   if (m.mudou_status) deltas.push(['status', `${esc(m.mudou_status[0])} → ${esc(m.mudou_status[1])}`]);
   if (m.cota_ant !== m.cota_atual) deltas.push(['cota', `${pct(m.cota_ant)} → ${pct(m.cota_atual)}`]);
@@ -2334,17 +2338,7 @@ function fichaMov(m, fin){
       + ` · sem ocorrência no log de ${rotMes(ST.mes)}`
     : '';
 
-  /* sem sugestão, o select abre em branco e o OK só grava depois da escolha —
-     gravar o primeiro da lista por inércia seria pior que não gravar */
-  const opcoes = `<option value=""${m.sugestao ? '' : ' selected'}>— escolha —</option>`
-    + CLASSES_MOV.map(c => `<option value="${c}"${c === m.sugestao ? ' selected' : ''}>${c}${
-        c === m.sugestao ? (m.sug_fin ? ' (financeiro)' : ' (sugerido)') : ''}</option>`).join('');
-  return `<div class="ficha">
-    <div class="ficha-topo">
-      <div class="ficha-nome" title="${esc(m.nome)}">${esc(m.nome)}</div>
-      <div class="ficha-delta ${clsN(m.delta)}">${rs(m.delta)}</div>
-    </div>
-    <div class="ficha-meta">${[m.categoria, m.sufixo, ATRIB[m.dono]].filter(Boolean).map(esc).join(' · ')}</div>
+  return `<div class="ficha-meta">${[m.categoria, m.sufixo, ATRIB[m.dono]].filter(Boolean).map(esc).join(' · ')}</div>
     ${!deltas.length ? '' : `<dl class="ficha-mudou">${deltas.map(([r, v]) =>
       `<dt>${r}</dt><dd>${v}</dd>`).join('')}</dl>`}
     <!-- a conta do animal: de onde saiu, o que mexeu, onde parou. Patrimônio é
@@ -2362,7 +2356,21 @@ function fichaMov(m, fin){
     ${graves.map(g => `<p class="ficha-aviso grave">⚠ ${esc(g)}</p>`).join('')}
     ${!fin ? '' : `<p class="ficha-aviso">financeiro: venda de ${isoBR(fin.emissao)} (${esc(fin.pessoas.join(', '))})
       cancelada em ${isoBR(fin.baixa)} → ${fin.esperado}${m.sug_fin ? ' — o log sozinho sugeria outra coisa' : ''}</p>`}
-    ${avisos.map(a => `<p class="ficha-aviso">⚠ ${esc(a)}</p>`).join('')}
+    ${avisos.map(a => `<p class="ficha-aviso">⚠ ${esc(a)}</p>`).join('')}`;
+}
+
+function fichaMov(m, fin){
+  /* sem sugestão, o select abre em branco e o OK só grava depois da escolha —
+     gravar o primeiro da lista por inércia seria pior que não gravar */
+  const opcoes = `<option value=""${m.sugestao ? '' : ' selected'}>— escolha —</option>`
+    + CLASSES_MOV.map(c => `<option value="${c}"${c === m.sugestao ? ' selected' : ''}>${c}${
+        c === m.sugestao ? (m.sug_fin ? ' (financeiro)' : ' (sugerido)') : ''}</option>`).join('');
+  return `<div class="ficha">
+    <div class="ficha-topo">
+      <div class="ficha-nome" title="${esc(m.nome)}">${esc(m.nome)}</div>
+      <div class="ficha-delta ${clsN(m.delta)}">${rs(m.delta)}</div>
+    </div>
+    ${detalheMov(m, fin)}
     <div class="ficha-perg">${souEditor ? `
       <span class="ficha-perg-rot${m.sugestao ? '' : ' sem-palpite'}">${m.sugestao
         ? 'Confirma movimentação:' : 'Sem sugestão — classifique:'}</span>
@@ -2464,13 +2472,51 @@ function subConciliacao(){
   const removidas = Object.entries(ST.decisoes)
     .filter(([k, d]) => d && d.classe === CLASSE_REMOVIDA && k.startsWith(ST.mes + '|'))
     .map(([k, d]) => ({...d, chave: k.slice(ST.mes.length + 1)}));
-  const bloco = (titulo, itens, render) => !itens.length ? '' :
-    `<h3>${titulo} <span class="cont">${itens.length}</span></h3>${itens.map(render).join('')}`;
   /* trancado = sem escrita: mês fechado, ou quem só vê a aba — que lê a
      Conciliação como se o mês estivesse fechado (sem formulário, sem remover,
      sem trocar classe) */
   const trancado = mesFechado(ST.mes) || !souEditor;
   const manuais = manuaisDoMes(ST.mes);
+  /* Uma lista só (Arthur, 09/12/2026). Eram cinco blocos, cada um num formato:
+     registradas (tabela), lançamentos manuais, removidas, movimentação sem
+     ocorrência no log e ocorrência do log sem efeito (cartões). Agora cada coisa
+     é uma linha — animal, classificação, Δ, quem registrou —, a origem vira
+     etiqueta ao lado da classificação e o clique na linha abre o detalhamento
+     (o mesmo corpo da ficha da fila, com o log e a conta do animal). */
+  const cc = checaCancelamentos(ST.mes, mv);
+  const finDe = new Map();
+  if (cc) for (const l of cc.linhas) for (const m of l.movs) finDe.set(m.chave, l);
+  const semLogK = new Set(semLog.map(m => m.chave));
+  const regK = new Set(registradas.map(m => m.chave));
+  const tag = (t, cls) => `<span class="tag${cls ? ' ' + cls : ''}">${t}</span>`;
+  const linhas = [
+    ...registradas.map(m => {
+      // sem decisão (mês fechado sem registro na tela) vale a classe apurada
+      const d = ST.decisoes[`${ST.mes}|${m.chave}`] || {classe: m.sugestao, autor: 'apurado'};
+      return {k: 'mov:' + m.chave, nome: m.nome, delta: m.delta, autor: d.autor, conta: true,
+        cls: (trancado ? `<span class="reg-ok">✓ ${esc(d.classe)}</span>`
+          : `<select data-reg="${esc(m.chave)}">${CLASSES_MOV.map(c =>
+              `<option value="${c}"${d.classe === c ? ' selected' : ''}>${c}</option>`).join('')}</select>`)
+          + (semLogK.has(m.chave) ? tag('sem log') : ''),
+        det: detalheMov(m, finDe.get(m.chave))};
+    }),
+    ...manuais.map(x => ({k: 'man:' + x.chave, nome: x.nome, delta: x.valor, autor: x.autor, conta: true,
+      cls: `<span class="reg-ok">✓ ${esc(x.classe)}</span>${tag('manual')}`,
+      det: `<p class="ficha-log">lançamento manual${x.nota ? ` · ${esc(x.nota)}` : ''}</p>${trancado ? ''
+        : `<div class="conc-acoes"><button type="button" data-rmman="${esc(x.chave)}">remover</button></div>`}`})),
+    // ainda na fila (aba Movimentações): aparece aqui porque o log do haras não fala dele
+    ...semLog.filter(m => !regK.has(m.chave) && !removida(ST.mes, m)).map(m => ({
+      k: 'mov:' + m.chave, nome: m.nome, delta: m.delta,
+      cls: tag('na fila', 'alerta') + tag('sem log'), det: detalheMov(m, finDe.get(m.chave))})),
+    ...removidas.map(x => ({k: 'rem:' + x.chave, nome: x.nome || x.chave.split('|')[0], autor: x.autor,
+      cls: tag('removida', 'ruim'),
+      det: `<p class="ficha-log">${esc(oQueAPlanilhaDizia(ST.mes, x.chave.split('#')[0]))}</p>${
+        x.nota ? `<p class="ficha-log">motivo: ${esc(x.nota)}</p>` : ''}${trancado ? ''
+        : `<div class="conc-acoes"><button type="button" data-restaura="${esc(x.chave)}">restaurar</button></div>`}`})),
+    ...logSemEfeito.map((l, i) => ({k: 'log:' + i, nome: l.produto, cls: tag('log sem efeito'),
+      det: `<p class="ficha-log">${dataBR(l.data)} · ${esc(l.ocorrencia)}</p>`})),
+  ];
+  const totReg = linhas.filter(r => r.conta).reduce((s, r) => s + r.delta, 0);
   return `
     ${!souEditor ? '' : `<div class="barra-mes">
       <span class="nota-acao">${trancado
@@ -2486,48 +2532,25 @@ function subConciliacao(){
         <input id="mNota" placeholder="Observação (opcional)" class="cresce">
         <button type="button" class="botao-acao primario" id="mAdd">Lançar</button>
       </div>`}
-    ${!manuais.length ? '' : `
-      <h3>Lançamentos manuais <span class="cont">${manuais.length}</span></h3>
-      ${manuais.map(x => `<div class="item"><b>${esc(x.nome)}</b> ·
-        <span class="reg-ok">${esc(x.classe)}</span> · <b class="${clsN(x.valor)}">${rs(x.valor)}</b>
-        ${x.nota ? `· ${esc(x.nota)}` : ''}
-        <span class="autor">${esc(x.autor || '')}</span>
-        ${trancado ? '' : `<span class="acoes"><button type="button" data-rmman="${esc(x.chave)}">remover</button></span>`}
-      </div>`).join('')}`}
-    ${!registradas.length ? '' : `
-      <h3>Movimentações registradas em ${rotMes(ST.mes)} <span class="cont">${registradas.length}</span>${
-        trancado ? '' : `<button type="button" class="h3-acao" data-reiniciar="${ST.mes}"
+    ${!linhas.length ? '' : `
+      <h3>Movimentações de ${rotMes(ST.mes)} <span class="cont">${linhas.length}</span>${
+        trancado || !registradas.length ? '' : `<button type="button" class="h3-acao" data-reiniciar="${ST.mes}"
           title="apaga todas as classificações deste mês">limpar classificações</button>`}</h3>
-      <div class="rolagem inteira"><table class="t">
+      <div class="rolagem inteira"><table class="t t-conc">
         <thead><tr><th class="l">Animal</th><th class="l">Classificação</th><th>Δ patrimônio</th>
           <th class="l">Quem registrou</th></tr></thead>
-        <tbody>${registradas.map(m => {
-          // sem decisão (mês fechado sem registro na tela) vale a classe apurada
-          const d = ST.decisoes[`${ST.mes}|${m.chave}`] || {classe: m.sugestao, autor: 'apurado'};
-          return `<tr><td class="l cort" title="${esc(m.nome)}">${esc(m.nome)}</td>
-            <td class="l">${trancado ? `<span class="reg-ok">✓ ${esc(d.classe)}</span>`
-              : `<select data-reg="${esc(m.chave)}">${CLASSES_MOV.map(c =>
-                  `<option value="${c}"${d.classe === c ? ' selected' : ''}>${c}</option>`).join('')}</select>`}</td>
-            <td class="${clsN(m.delta)}">${rs(m.delta)}</td>
-            <td class="l">${esc(d.autor || '')}</td></tr>`;
+        <tbody>${linhas.map(r => {
+          const k = `${ST.mes}|${r.k}`, ab = ST.concAbertos.has(k);
+          return `<tr class="conc${ab ? ' open' : ''}" data-conc="${esc(k)}">
+              <td class="l nome-conc" title="${esc(r.nome)}"><span class="chev">▸</span>${esc(r.nome)}</td>
+              <td class="l">${r.cls}</td>
+              <td class="${r.delta == null ? '' : clsN(r.delta)}">${r.delta == null ? '' : rs(r.delta)}</td>
+              <td class="l">${esc(r.autor || '')}</td></tr>
+            <tr class="conc-det"${ab ? '' : ' hidden'}><td colspan="4">${r.det}</td></tr>`;
         }).join('')}
-        <tr class="tot"><td>total</td><td></td>
-          <td class="${clsN(registradas.reduce((s, m) => s + m.delta, 0))}">${
-            rs(registradas.reduce((s, m) => s + m.delta, 0))}</td><td></td></tr>
+        <tr class="tot"><td>total registrado</td><td></td>
+          <td class="${clsN(totReg)}">${rs(totReg)}</td><td></td></tr>
         </tbody></table></div>`}
-    ${!removidas.length ? '' : `
-      <h3>Removidas <span class="cont">${removidas.length}</span></h3>
-      ${removidas.map(x => `<div class="item"><b>${esc(x.nome || x.chave.split('|')[0])}</b>
-          · <span class="log">${esc(oQueAPlanilhaDizia(ST.mes, x.chave.split('#')[0]))}</span>
-          ${x.nota ? `· ${esc(x.nota)}` : ''}<span class="autor">${esc(x.autor || '')}</span>
-          ${trancado ? '' : `<span class="acoes"><button type="button" data-restaura="${esc(x.chave)}">restaurar</button></span>`}
-        </div>`).join('')}`}
-    ${bloco('Movimentação sem ocorrência no log do haras', semLog, m =>
-      `<div class="item"><b>${esc(m.nome)}</b> · ${rs(m.delta)} ·
-        cota ${pct(m.cota_ant)} → ${pct(m.cota_atual)} · valor ${rs(m.valor_ant)} → ${rs(m.valor_atual)}
-        · status ${esc(m.status)}</div>`)}
-    ${bloco('Ocorrência no log sem efeito no patrimônio', logSemEfeito, l =>
-      `<div class="item"><b>${esc(l.produto)}</b> · ${dataBR(l.data)}<br><span class="log">${esc(l.ocorrencia)}</span></div>`)}
 `;
 }
 
@@ -3504,6 +3527,17 @@ function liga(){
       const mv = movimentacaoDoMes(ST.mes);
       const mov = mv && mv.movs.find(m => m.chave === chave);
       if (mov) { await registra(ST.mes, mov, classe, ''); pinta(); }
+      return;
+    }
+    /* Conciliação: o clique na linha abre/fecha o detalhamento logo abaixo. Só
+       mexe no DOM — redesenhar o painel por isso fazia a página pular. O select
+       da classificação fica de fora: escolher a classe não é abrir a linha. */
+    const conc = e.target.closest('tr[data-conc]');
+    if (conc && !e.target.closest('select,button,input')) {
+      const k = conc.dataset.conc, abre = !ST.concAbertos.has(k);
+      if (abre) ST.concAbertos.add(k); else ST.concAbertos.delete(k);
+      conc.classList.toggle('open', abre);
+      conc.nextElementSibling.hidden = !abre;
       return;
     }
     const cel = e.target.closest('td.cort');
