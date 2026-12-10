@@ -3029,7 +3029,7 @@ function painelResumo(){
       || Math.abs(b.vals[b.ord]) - Math.abs(a.vals[a.ord]) || a.nome.localeCompare(b.nome));
     return gs.map(g => {
       const soma = g.vals.reduce((a, b) => a + b, 0);
-      return `<tr class="res-sub"><td class="l" title="${esc([g.nome, ...g.oc].join('\n'))}">${esc(g.nome)}${
+      return `<tr class="res-sub"><td title="${esc([g.nome, ...g.oc].join('\n'))}">${esc(g.nome)}${
         g.causa ? ` <span class="tag">${g.causa}</span>` : ''}</td>${
         g.vals.map(v => `<td class="${clsN(v)}">${Math.abs(v) >= 0.005 ? rs(v) : ''}</td>`).join('')}<td class="${clsN(soma)}">${rs(soma)}</td></tr>`;
     }).join('');
@@ -3687,6 +3687,9 @@ function liga(){
     if (hrow) { alterna(ST.hcAbertos, hrow.dataset.hcrow); pinta(); return; }
     const hmes = e.target.closest('[data-hcmes]');
     if (hmes) { alterna(ST.hcMesAberto, hmes.dataset.hcmes); pinta(); return; }
+    // Resumo contábil: a linha abre/fecha a decomposição por animal
+    const rres = e.target.closest('tr[data-resumo]');
+    if (rres) { alterna(ST.resumoAbertos, rres.dataset.resumo); pinta(); return; }
     const hbtn = e.target.closest('[data-hcbtn]');
     if (hbtn && ST.hcCtx) {
       const [o, t] = hbtn.dataset.hcbtn.split(':');
