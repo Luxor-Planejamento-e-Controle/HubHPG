@@ -135,6 +135,7 @@ const ST = {
   hcAbertos: new Set(), hcMesAberto: new Set(['media']), hcSecFechada: new Set(),
   hcCtx: null, hcChart: null,
   concAbertos: new Set(),  // Conciliação: linhas com o detalhamento aberto ('mes|tipo:chave')
+  resumoAbertos: new Set(),  // Resumo contábil: linhas abertas por animal (rótulo da linha)
 };
 
 /* ---- sessão do hub ---- */
@@ -1520,6 +1521,10 @@ function resumoAno(){
     const ini = patrMes(ant, 'hpg'), fim = patrMes(m, 'hpg');
     const mv = movimentacaoDoMes(m);
     const causas = {};
+    /* o que formou cada causa, animal a animal: é a decomposição que abre ao
+       clicar na linha do resumo (a soma dos itens é o número da célula) */
+    const itens = {};
+    const poe = (classe, it) => (itens[classe] || (itens[classe] = [])).push(it);
     for (const mo of (mv ? mv.movs : [])) {
       if (!mo.delta_carla) continue;
       const dec = ST.decisoes[`${m}|${mo.chave}`];
@@ -1528,11 +1533,14 @@ function resumoAno(){
       // removida também não (não aconteceu)
       if (!classe || classe === CLASSE_REMOVIDA) continue;
       causas[classe] = +((causas[classe] || 0) + mo.delta_carla).toFixed(2);
+      poe(classe, {nome: mo.nome, valor: mo.delta_carla,
+                   oc: (mo.log || []).map(x => `${dataBR(x.data)} · ${x.ocorrencia}`)});
     }
     /* lançamento manual entra na causa dele como qualquer outro: é dinheiro que
        aconteceu e que o diff dos arquivos não tinha como ver */
     for (const x of manuaisDoMes(m)) {
       causas[x.classe] = +((causas[x.classe] || 0) + x.valor).toFixed(2);
+      poe(x.classe, {nome: x.nome, valor: x.valor, oc: [`lançamento manual${x.nota ? ' · ' + x.nota : ''}`]});
     }
     /* O denominador é o que MOVE saldo: linha sem delta (troca de dono, mudança
        de local) não tem causa para receber e não pode contar como pendência.
@@ -1541,7 +1549,7 @@ function resumoAno(){
        linhas acima. Contando só as decisões manuais, a linha dizia 0/39 embaixo
        de uma tabela inteira preenchida. */
     const doMes = (mv ? mv.movs : []).filter(mo => mo.delta_carla);
-    out[m] = {ini: +ini.toFixed(2), fim: +fim.toFixed(2), causas,
+    out[m] = {ini: +ini.toFixed(2), fim: +fim.toFixed(2), causas, itens,
               classificado: doMes.filter(mo => ST.decisoes[`${m}|${mo.chave}`] || mo.sugestao).length,
               total: doMes.length, fechado: mesFechado(m)};
   }
