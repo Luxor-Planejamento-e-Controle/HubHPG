@@ -3010,14 +3010,43 @@ function painelResumo(){
     if (!causas) return null;
     return causas.reduce((s, c) => s + (r[m].causas[c] || 0), 0);
   };
-  return `<div class="rolagem"><table class="t">
+  /* Decomposição da linha (pedido do Arthur, 10/12/2026): o clique abre um animal
+     por linha, com o valor dele em cada mês — a soma das sub-linhas é a célula.
+     Morte e doação dividem a linha do resumo, então ali o animal leva a causa. */
+  const NOME_CAUSA = {morte: 'morte', doacao: 'doação'};
+  const subLinhas = causas => {
+    const por = new Map();
+    meses.forEach((m, i) => causas.forEach(c => (r[m].itens[c] || []).forEach(it => {
+      const k = causas.length > 1 ? `${it.nome}|${c}` : it.nome;
+      const g = por.get(k) || {nome: it.nome, causa: causas.length > 1 ? NOME_CAUSA[c] || c : '',
+                               vals: meses.map(() => 0), oc: [], ord: i};
+      g.vals[i] += it.valor;
+      g.oc.push(...it.oc.map(o => `${rotMes(m)} · ${o}`));
+      por.set(k, g);
+    })));
+    // na ordem dos meses e, no mesmo mês, do maior valor para o menor
+    const gs = [...por.values()].sort((a, b) => a.ord - b.ord
+      || Math.abs(b.vals[b.ord]) - Math.abs(a.vals[a.ord]) || a.nome.localeCompare(b.nome));
+    return gs.map(g => {
+      const soma = g.vals.reduce((a, b) => a + b, 0);
+      return `<tr class="res-sub"><td class="l" title="${esc([g.nome, ...g.oc].join('\n'))}">${esc(g.nome)}${
+        g.causa ? ` <span class="tag">${g.causa}</span>` : ''}</td>${
+        g.vals.map(v => `<td class="${clsN(v)}">${Math.abs(v) >= 0.005 ? rs(v) : ''}</td>`).join('')}<td class="${clsN(soma)}">${rs(soma)}</td></tr>`;
+    }).join('');
+  };
+  return `<div class="rolagem"><table class="t t-resumo">
     <thead><tr><th class="l">Título</th>${meses.map(m => `<th>${rotMes(m)}</th>`).join('')}<th>Ano</th></tr></thead>
     <tbody>${LINHAS_RESUMO.map(([rot, causas]) => {
       if (rot === 'Saldo inicial') return `<tr class="tot"><td>${rot}</td>${meses.map(m => `<td>${rs(r[m].ini)}</td>`).join('')}<td>${rs(r[meses[0]].ini)}</td></tr>`;
       if (rot === 'Saldo final') return `<tr class="tot"><td>${rot}</td>${meses.map(m => `<td>${rs(r[m].fim)}</td>`).join('')}<td>${rs(r[meses[meses.length - 1]].fim)}</td></tr>`;
       const vals = meses.map(m => val(m, causas));
       const soma = vals.reduce((a, b) => a + b, 0);
-      return `<tr><td>${rot}</td>${vals.map(v => `<td class="${clsN(v)}">${v ? rs(v) : '—'}</td>`).join('')}<td class="${clsN(soma)}">${rs(soma)}</td></tr>`;
+      const tem = meses.some(m => causas.some(c => (r[m].itens[c] || []).length));
+      const aberta = tem && ST.resumoAbertos.has(rot);
+      return `<tr${tem ? ` class="res-abre${aberta ? ' open' : ''}" data-resumo="${esc(rot)}" title="${
+        aberta ? 'fechar' : 'abrir por animal'}"` : ''}><td><span class="chev">${tem ? '▸' : ''}</span>${rot}</td>${
+        vals.map(v => `<td class="${clsN(v)}">${v ? rs(v) : '—'}</td>`).join('')}<td class="${clsN(soma)}">${rs(soma)}</td></tr>`
+        + (aberta ? subLinhas(causas) : '');
     }).join('')}
     <tr><td>Movimentações classificadas</td>${meses.map(m => `<td>${
       r[m].classificado}/${r[m].total}${r[m].fechado ? ' ·&nbsp;fechado' : ''}</td>`).join('')}<td></td></tr>
