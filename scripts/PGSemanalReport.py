@@ -3855,6 +3855,25 @@ def _aplica_manual(rep: Report):
     elif desde != rep.semana_atual:
         print(f"  [manual] doadoras ciclando = {ciclando}, salvo em {desde}")
 
+    # Nascimento que nenhuma planilha tem ainda (Arthur, 11/12/2026): LOUCURA DA PAO
+    # GRANDE x FIGO DO YURI na receptora 536 — a ESTAÇÃO deu o 15D como '-' e o potro
+    # nasceu fora do plantel. Mora em semanal_manual.json ('nascimentos'), só na semana
+    # em que foi escrito, como o confirmado_placeholder. Entra em 'Nascimentos na
+    # semana' com a OBS; fica FORA do headcount e do Δ, porque o potro não está no
+    # plantel — entra lá quando o haras lançar. Se o roster já trouxer a mesma
+    # receptora na semana, vale o roster.
+    manuais = _manual(rep.semana_atual).get("nascimentos") or []
+    if manuais:
+        lista = rep.detalhe.setdefault("nascimentos_semana", [])
+        ja = {_norm(n.get("receptora")) for n in lista}
+        novos = [dict(n) for n in manuais if _norm(n.get("receptora")) not in ja]
+        lista.extend(novos)
+        rep.producao["nascimentos"] = len(lista)
+        rep.producao["nascimentos_manual"] = len(novos)
+        for n in novos:
+            print(f"  [manual] nascimento incluído à mão: {n.get('produto')} "
+                  f"(recep {n.get('receptora')})")
+
 
 def _conferir_delta(rep: Report):
     """Δ do headcount = entradas - saídas. As duas contas vêm de fontes diferentes
@@ -3899,8 +3918,10 @@ def _conferir_delta(rep: Report):
         # CAUSA CONHECIDA — nascimento entra, saida lancada sai — e o que sobra do
         # diff vira aviso, em vez de virar numero.
         # parição de semana passada lançada agora também entra no headcount agora
+        # nascimento manual fica fora do Δ: o potro não está no plantel (ver _aplica_manual)
         nasc = ((rep.producao.get("nascimentos") or 0)
-                + len(rep.detalhe.get("nascimentos_atrasados") or []))
+                + len(rep.detalhe.get("nascimentos_atrasados") or [])
+                - (rep.producao.get("nascimentos_manual") or 0))
         lancadas ={_norm(e.get("animal")) for e in (rep.detalhe.get("saidas_diff") or [])
                     + (rep.detalhe.get("saidas_plantel") or [])}
         saiu_com_lancamento = {n for n in sairam if _norm(n) in lancadas}
