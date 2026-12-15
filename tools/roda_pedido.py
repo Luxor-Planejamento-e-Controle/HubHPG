@@ -80,14 +80,17 @@ def _container():
 def _baixa_blob(cont, prefixo: str, destino: Path) -> int:
     """Os blobs sob `prefixo`, com a data do upload como mtime: a regra "base extraída
     depois do fim do mês" do comitê lê a data da base, e o extractor sobe no instante
-    em que grava."""
+    em que grava. Blob movido de pasta guarda a data original na metadata `gravado_em`
+    (a cópia ganha data nova): ela vale no lugar da do upload."""
+    from datetime import datetime
     n = 0
-    for b in cont.list_blobs(name_starts_with=prefixo):
+    for b in cont.list_blobs(name_starts_with=prefixo, include=["metadata"]):
         alvo = destino / Path(b.name).name
         alvo.parent.mkdir(parents=True, exist_ok=True)
         with open(alvo, "wb") as f:
             cont.download_blob(b.name).readinto(f)
-        quando = b.last_modified.timestamp()
+        gravado = (b.metadata or {}).get("gravado_em")
+        quando = (datetime.fromisoformat(gravado) if gravado else b.last_modified).timestamp()
         os.utime(alvo, (quando, quando))
         n += 1
     return n
@@ -106,11 +109,12 @@ def _prepara_comite(env: dict) -> list[str]:
     n = _baixa_blob(cont, f"{raiz}/excel/DRE_Historico.xlsx", nuvem / "dre")
     hoje = date.today()
     for a in ((hoje.year - 1, hoje.year) if hoje.month <= 2 else (hoje.year,)):
-        n += _baixa_blob(cont, f"{raiz}/excel/dre_anual/{a}/",
+        n += _baixa_blob(cont, f"{raiz}/fontes/dre_anual/{a}/",
                          nuvem / "dre_anual" / str(a) / "Fluxo de Caixa e DRE")
-    for pasta in ("parquet", "excel"):
-        n += _baixa_blob(cont, f"{raiz}/{pasta}/inadimplencia/historico/",
-                         nuvem / "inad" / "historico")
+    # fotos por data em historico/; a série de KPIs é base, plana em excel/
+    for prefixo in (f"{raiz}/historico/inadimplencia/",
+                    f"{raiz}/excel/indicadores_kpi_historico.xlsx"):
+        n += _baixa_blob(cont, prefixo, nuvem / "inad" / "historico")
     env.update(HPG_DRE_DIR=str(nuvem / "dre"), HPG_DRE_ANUAL_DIR=str(nuvem / "dre_anual"),
                HPG_INAD_DIR=str(nuvem / "inad"))
     return [f"[blob] {n} arquivo(s) do DRE e da cobrança ({time.time() - t:.0f} s)"]
