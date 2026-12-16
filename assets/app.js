@@ -17,6 +17,14 @@ const ICON = {
   plantel:'M4 20V8l8-5 8 5v12M9 20v-6h6v6',
   gastos:'M3 3v18h18M7 15l4-5 4 3 5-7',
   sgpg:'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4',
+  /* Ícones dos SETORES (as pastas do menu, na tela de setores do Início — mesmo desenho
+     do LuxorP&CHub). Nenhum repete o de uma aba: o setor não pode parecer um painel. */
+  // ferradura: as rotinas do haras
+  s_haras:'M5 20l-.6-7.5a7.6 7.6 0 0115.2 0L19 20M9.2 20l-.4-6.8a3.2 3.2 0 016.4 0l-.4 6.8M5 20h4.2M14.8 20H19',
+  // camadas: o sistema do Pao Grande
+  s_sgpg:'M12 4l8.5 4.5L12 13 3.5 8.5zM3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5',
+  // carteira: os controles de gastos
+  s_gastos:'M3 6.5A2.5 2.5 0 015.5 4H17v3M3 6.5V18a2 2 0 002 2h15V7H5.5A2.5 2.5 0 013 6.5zM16.5 13.5h.5',
 };
 const ROUTES = [
   {id:'', title:'Início', sub:'Hub do Haras Pao Grande', icon:'home', render:renderHome},
@@ -54,11 +62,13 @@ const byId = id => allowed().find(r=>r.id===id) || ROUTES[0];
    do menu por esquecimento.
    A ORDEM é do menuDoUsuario (regra do Arthur, 18/11/2026, igual ao P&C): Início; abas
    soltas em ordem alfabética; pastas em ordem alfabética, com as abas de dentro também. */
+/* Cada pasta é também um SETOR no Início: um cartão que abre `#/setor/<pasta>` com as
+   abas dela. `icone` é a chave em ICON; pasta nova sem ícone cai no de pasta. */
 const MENU = [
   '',
-  {pasta:'haras', titulo:'Rotinas Haras', itens:['semanal','comite']},
-  {pasta:'sgpg', titulo:'SGPG', itens:['sgpg','sgpg_casa']},
-  {pasta:'gastos', titulo:'Controles de gastos', itens:['gastos','gastos_casa']},
+  {pasta:'haras', titulo:'Rotinas Haras', icone:'s_haras', itens:['semanal','comite']},
+  {pasta:'sgpg', titulo:'SGPG', icone:'s_sgpg', itens:['sgpg','sgpg_casa']},
+  {pasta:'gastos', titulo:'Controles de gastos', icone:'s_gastos', itens:['gastos','gastos_casa']},
   'plantel',
 ];
 const PASTA_ICO='M3 7.5A1.5 1.5 0 014.5 6H9.2l1.8 2h8.5A1.5 1.5 0 0121 9.5v8A1.5 1.5 0 0119.5 19h-15A1.5 1.5 0 013 17.5z';
@@ -76,7 +86,7 @@ function menuDoUsuario(){
     if(typeof m==='string'){ if(ok.has(m)){ out.push({rota:ok.get(m)}); usados.add(m); } continue; }
     const rotas=m.itens.filter(id=>ok.has(id)).map(id=>ok.get(id));
     m.itens.forEach(id=>usados.add(id));
-    if(rotas.length) out.push({pasta:m.pasta, titulo:m.titulo, rotas});
+    if(rotas.length) out.push({pasta:m.pasta, titulo:m.titulo, icone:m.icone, rotas});
   }
   for(const [id,r] of ok) if(!usados.has(id)) out.push({rota:r});
   return ordenarMenu(out);
@@ -123,11 +133,15 @@ function buildNav(){
 }
 function router(){
   const id=(location.hash.replace(/^#\/?/,'')||'');
-  const r=byId(id);
+  // `#/setor/<pasta>`: a tela do setor. Setor que o usuário não enxerga (nenhuma aba
+  // liberada lá dentro) não existe para ele: cai no Início, como uma aba qualquer.
+  const setor=id.startsWith('setor/') && setorDoUsuario(id.slice(6));
+  const r=setor ? {id, title:setor.titulo, render:el=>renderSetor(el,setor), pasta:setor.pasta}
+                : byId(id);
   document.getElementById('pageTitle').textContent=r.title;
   document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('active',a.getAttribute('href')==='#/'+id));
-  // a pasta da aba aberta abre junto (link direto, Início) — e fica aberta
-  const p=pastaDe(r.id), g=p && document.querySelector(`#nav .pasta[data-pasta="${p.pasta}"]`);
+  // a pasta da aba aberta abre junto (link direto, Início, tela do setor) — e fica aberta
+  const p=r.pasta ? {pasta:r.pasta} : pastaDe(r.id), g=p && document.querySelector(`#nav .pasta[data-pasta="${p.pasta}"]`);
   if(g && !g.classList.contains('aberta')){
     g.classList.add('aberta'); g.querySelector('.pasta-cab').setAttribute('aria-expanded','true');
     const s=pastasAbertas(); s.add(p.pasta); salvaPastas(s);
@@ -136,21 +150,60 @@ function router(){
   (r.render||renderPlaceholder)(c,r); window.scrollTo(0,0);
 }
 
-/* ---- Início ---- */
-/* Os cartões seguem as pastas do menu: primeiro as abas soltas, depois uma seção por pasta. */
+/* ---- Início: setores (15/12/2026, mesmo desenho do LuxorP&CHub) ----
+   O Início mostra um cartão por SETOR (as pastas do menu). O setor abre a sua tela
+   (`#/setor/<pasta>`), com um cartão por aba. As abas soltas, que não têm setor, ficam
+   numa faixa de "Acesso direto" em cima dos setores. Tudo sai do menuDoUsuario: quem não
+   tem acesso a nenhuma aba de um setor não vê o setor, e aba nova aparece aqui sozinha.
+   O nome no cartão é o do menu (`nav`, senão `title`), como era antes. */
+const svgIco=(d,cls='ico')=>`<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const SETA='M5 12h14M13 6l6 6-6 6';
+const qtdPaineis=n=>n===1?'1 painel':n+' painéis';
+const setorDoUsuario=pasta=>menuDoUsuario().find(m=>m.pasta===pasta);
+/* Dentro do setor o nome dele não precisa se repetir em cada cartão:
+   "SGPG — Haras" vira "Haras". */
+function tituloNoSetor(t,setor){
+  const s=setor.titulo;
+  if(t.startsWith(s+' — ')) return t.slice(s.length+3);
+  if(t.endsWith(' — '+s))   return t.slice(0,-(s.length+3));
+  return t;
+}
+function cartaoPainel(r,titulo){
+  return `<a class="painel-card" href="#/${r.id}">
+      <span class="painel-ico">${svgIco(ICON[r.icon])}</span>
+      <span class="painel-txt"><b>${titulo||rotuloMenu(r)}</b>${r.sub?`<small>${r.sub}</small>`:''}</span>
+      ${r.soon?'<span class="pill soon">em breve</span>':''}
+      ${svgIco(SETA,'seta')}</a>`;
+}
 function renderHome(el){
-  const cartao=r=>`
-    <a class="card hover" href="#/${r.id}">
-      <div class="card-title"><svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#CA9703" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[r.icon]}"/></svg><h3 style="margin:0">${r.nav||r.title}</h3>
-        ${r.soon?'<span class="pill soon" style="margin-left:auto">em breve</span>':''}</div>
-      <div class="desc">${r.sub||''}</div></a>`;
   const menu=menuDoUsuario();
-  const soltas=menu.filter(m=>m.rota && m.rota.id).map(m=>cartao(m.rota)).join('');
-  const pastas=menu.filter(m=>m.pasta).map(m=>
-    `<h2 class="home-pasta">${m.titulo}</h2><div class="grid g-3">${m.rotas.map(cartao).join('')}</div>`).join('');
-  el.innerHTML=`<div class="hero"><h1>Haras Pao Grande</h1>
-    <p>Hub dos painéis do haras.</p></div>
-    ${soltas?`<div class="grid g-3">${soltas}</div>`:''}${pastas}`;
+  const setores=menu.filter(m=>m.pasta);
+  const soltas=menu.filter(m=>m.rota && m.rota.id).map(m=>m.rota);
+  const cartaoSetor=m=>{
+    const nomes=m.rotas.map(r=>tituloNoSetor(rotuloMenu(r),m));
+    return `<a class="setor-card" href="#/setor/${m.pasta}">
+      <span class="setor-topo">
+        <span class="setor-ico">${svgIco(ICON[m.icone]||PASTA_ICO)}</span>
+        <span class="setor-qtd">${qtdPaineis(m.rotas.length)}</span>
+      </span>
+      <h2>${m.titulo}</h2>
+      <span class="setor-itens">${nomes.join('<i>·</i>')}</span>
+      <span class="setor-abrir">Abrir ${svgIco(SETA,'seta')}</span></a>`;
+  };
+  el.innerHTML=`<div class="hero home-hero"><h1>Haras Pao Grande</h1>
+      <p>Escolha um setor para ver os painéis dele.</p></div>
+    ${soltas.length?`<h2 class="home-pasta home-pasta-topo">Acesso direto</h2>
+      <div class="paineis">${soltas.map(r=>cartaoPainel(r)).join('')}</div>
+      <h2 class="home-pasta">Setores</h2>`:''}
+    <div class="setores">${setores.map(cartaoSetor).join('')}</div>`;
+}
+function renderSetor(el,setor){
+  el.innerHTML=`<a class="voltar" href="#/">${svgIco('M19 12H5M11 6l-6 6 6 6','ico')}Início</a>
+    <div class="setor-cab">
+      <span class="setor-ico">${svgIco(ICON[setor.icone]||PASTA_ICO)}</span>
+      <div><h1>${setor.titulo}</h1><p>${qtdPaineis(setor.rotas.length)}</p></div>
+    </div>
+    <div class="paineis">${setor.rotas.map(r=>cartaoPainel(r,tituloNoSetor(rotuloMenu(r),setor))).join('')}</div>`;
 }
 
 /* ---- placeholder ----
