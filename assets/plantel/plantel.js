@@ -638,9 +638,24 @@ function movimentacaoDoMes(mes){
      cota 37,5% -> 42,5%), então o estoque de fevereiro valia a linha de janeiro
      enquanto a abertura de março valia a de fevereiro — R$ 1.500 de fluxo que
      nunca aparecia em movimentação nenhuma. */
+  /* Duas linhas com a MESMA chave (nome + letra) são animais DIFERENTES com o
+     mesmo nome: o EMBRIAO A COLETAR - FETICHE CAR X MAJESTOSO ELFAR de nov/26 são
+     dois embriões, 25% cada, comprados de dois vendedores (R$ 45.000 cada; linhas
+     407 e 408 da aba MOVIMENTAÇÕES). O mapa guardava só a última, a fila via um
+     embrião e o check "Plantel da Carla = inicial + movimentações" acusava
+     R$ 45.000 — o plantel soma os dois. Agora a segunda vira `chave~2` (a
+     terceira `~3`...), na ordem do arquivo, nos dois meses. */
+  const gemeos = {};   // chave -> quantos animais têm esse nome no mês (o maior dos dois meses)
   const mapa = (pares) => {
-    const o = {};
-    for (const par of pares) { const k = chaveCom(par.l, par.ix); o[ponte[k] || k] = par; }
+    const o = {}, n = {};
+    for (const par of pares) {
+      const k = chaveCom(par.l, par.ix), kk = ponte[k] || k;
+      // a linha agregada das receptoras tem regra própria (pernasDasReceptoras)
+      if (kk === 'PSEUDO:RECEPTORAS') { o[kk] = par; continue; }
+      n[kk] = (n[kk] || 0) + 1;
+      o[n[kk] === 1 ? kk : `${kk}~${n[kk]}`] = par;
+    }
+    for (const [kk, q] of Object.entries(n)) if (q > 1) gemeos[kk] = Math.max(gemeos[kk] || 0, q);
     return o;
   };
   const A = ant ? mapa(efetAnt) : {};
@@ -702,6 +717,15 @@ function movimentacaoDoMes(mes){
        ficha não mostra que o animal trocou de nome */
     if (ren && ren.item && !itensLog.includes(ren.item)) {
       itensLog = [...itensLog, ren.item].sort((x, y) => new Date(x.data) - new Date(y.data));
+    }
+    /* animais de mesmo nome (ver `gemeos`): o log é por nome, então cada um levaria
+       as ocorrências de todos. Vindo uma por animal, vai uma para cada, na ordem do
+       arquivo; vindo outra conta, ficam todas com o primeiro, sem repetir. */
+    const gem = /^(.*)~(\d+)$/.exec(k), baseGem = gem ? gem[1] : k;
+    if (gemeos[baseGem]) {
+      const iGem = gem ? +gem[2] - 1 : 0;
+      const ord = [...itensLog].sort((x, y) => (x.ord ?? 0) - (y.ord ?? 0));
+      itensLog = ord.length === gemeos[baseGem] ? [ord[iGem]] : iGem ? [] : itensLog;
     }
     /* eventos do log na ordem em que aconteceram (ver eventosEmOrdem): só para
        animal que já era nosso, com valor, nos dois meses — entrada e saída do
