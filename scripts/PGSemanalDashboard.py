@@ -459,7 +459,9 @@ function detTable(title, key, opts){
     body=rows.map(r=>`<tr><td>${r}</td></tr>`).join("");
   }else{
     // todas as colunas, menos internas e menos as 100% vazias nesta semana
-    let cols=Object.keys(rows[0]).filter(c=>!HIDE.has(c));
+    // união das colunas de todas as linhas: linha incluída à mão traz Obs que as
+    // outras não têm (entrada manual de 18/12/2026)
+    let cols=[...new Set(rows.flatMap(r=>(r&&typeof r==="object")?Object.keys(r):[]))].filter(c=>!HIDE.has(c));
     cols=cols.filter(c=>rows.some(r=>r[c]!=null && String(r[c]).trim()!==""));
     nCols=cols.length; unica=cols[0];
     head=cols.map(c=>`<th>${lab(c)}</th>`).join("");

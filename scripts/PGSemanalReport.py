@@ -4032,12 +4032,32 @@ def _aplica_manual(rep: Report):
             print(f"  [manual] nascimento incluído à mão: {n.get('produto')} "
                   f"(recep {n.get('receptora')})")
 
+    # Entrada que a SAIDAS-ENTRADAS não tem (Arthur, 18/12/2026): EMBRIAO A COLETAR -
+    # FETICHE CAR x MAJESTOSO ELFAR, comprado em leilão (MOVIMENTAÇÕES de 03/11/2026) e
+    # só agora lançado no plantel. 'entradas' em semanal_manual.json, só na semana em
+    # que foi escrito: entra em 'Entradas na semana' com a OBS, fora do headcount e do
+    # Δ (embrião não é animal contado).
+    ent_man = _manual(rep.semana_atual).get("entradas") or []
+    if ent_man:
+        lista = rep.detalhe.get("entradas_diff") or []
+        ja = {_norm(e.get("animal")) for e in lista}
+        novos = [dict(e, afeta_headcount=False) for e in ent_man
+                 if _norm(e.get("animal")) not in ja]
+        lista.extend(novos)
+        rep.detalhe["entradas_diff"] = lista
+        rep.saidas["entradas_semana"] = (rep.saidas.get("entradas_semana") or 0) + len(novos)
+        rep.saidas["entradas_manual"] = len(novos)
+        for e in novos:
+            print(f"  [manual] entrada incluída à mão: {e.get('animal')}")
+
 
 def _conferir_delta(rep: Report):
     """Δ do headcount = entradas - saídas. As duas contas vêm de fontes diferentes
     (CONTAGEM vs diff da população), então uma confere a outra. Divergir significa
     movimentação que não passou pelas planilhas — tem de aparecer, não sumir."""
     ent, sai = rep.saidas.get("entradas_semana"), rep.saidas.get("saidas_semana")
+    if ent is not None and "entradas_no_headcount" not in rep.saidas:
+        ent -= rep.saidas.get("entradas_manual") or 0     # entrada manual fica fora do Δ
     ent = rep.saidas.get("entradas_no_headcount", ent)
     sai = rep.saidas.get("saidas_no_headcount", sai)
 
