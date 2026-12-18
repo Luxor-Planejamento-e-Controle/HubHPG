@@ -725,11 +725,9 @@ def _mortes_do_plantel(ini: date, fim: date) -> list:
         return []
     wb = _load(src)
     aba = "CONFIRMAÇÕES, ABORTOS, MORTES"
-    if aba not in wb.sheetnames:
-        wb.close()
-        return []
     achados = []
-    for i, r in enumerate(wb[aba].iter_rows(values_only=True), start=1):
+    for i, r in enumerate(wb[aba].iter_rows(values_only=True) if aba in wb.sheetnames
+                          else [], start=1):
         if i < 3 or r[1] is None:
             continue
         d = _dt(r[2])
@@ -741,8 +739,122 @@ def _mortes_do_plantel(ini: date, fim: date) -> list:
         if any(p in obs for p in ("MORREU", "MORTE", "OBITO", "MORTO")):
             achados.append({"animal": _s(r[1]), "data": d.isoformat(),
                             "ocorrencia": _s(r[3]), "origem": "plantel"})
+    # Óbito lançado só na MOVIMENTAÇÕES ('ALTEROU O STATUS PARA OBITO'). Em 18/12/2026
+    # o CAMORRA DO BACURI x OLIMPO (recep 534) nasceu e morreu em 17/12; a aba de
+    # mortes, a PLANTEL e a ESTAÇÃO não tinham nada, e o card saía 0 e 0.
+    # 'nasceu' marca o potro que nasceu e morreu: vira nascimento também (build_producao).
+    vistos = {_sem_cotista(a["animal"]) for a in achados}
+    plantel = {}
+    if "PLANTEL" in wb.sheetnames:
+        L = PLANTEL_LAYOUT_MENSAL
+        for i, r in enumerate(wb["PLANTEL"].iter_rows(values_only=True), start=1):
+            if i >= L["linha1"] and r[L["nome"]]:
+                plantel.setdefault(_sem_cotista(r[L["nome"]]), r)
+    for i, r in enumerate(wb["MOVIMENTAÇÕES"].iter_rows(values_only=True)
+                          if "MOVIMENTAÇÕES" in wb.sheetnames else [], start=1):
+        if i < 3 or len(r) < 5 or not r[2]:
+            continue
+        d, st = _dt(r[3]), _status_mov(r[4])
+        if not d or not (ini <= d <= fim) or not st or not st.startswith("OBITO"):
+            continue
+        nome = _sem_cotista(r[2])
+        if nome in vistos:
+            continue
+        vistos.add(nome)
+        nasceu = "NASCEU" in _norm(r[4])
+        lp = plantel.get(nome)
+        def _col(idx):
+            return _s(lp[idx]) if lp is not None and len(lp) > idx else None
+        achados.append({"animal": nome, "data": d.isoformat(),
+                        "ocorrencia": "NASCEU E VEIO A ÓBITO" if nasceu else "ÓBITO",
+                        "origem": "movimentacoes", "nasceu": nasceu,
+                        "mae": _col(COL_MENSAL_MAE), "pai": _col(COL_MENSAL_PAI),
+                        "socio": _limpa_socio(_col(COL_MENSAL_NOME_SOCIO)),
+                        "local": _col(PLANTEL_LAYOUT_MENSAL["local"])})
     wb.close()
     return achados
+
+
+# 'ALTEROU O STATUS PARA VENDIDO E ENTREGUE - ESTAVA ...' e 'ALTEROU O STATUS DO
+# PLANTEL PARA "VENDIDO E ENTREGUE"' — as duas formas que o haras escreve.
+RX_STATUS_MOV = re.compile(r"ALTEROU O STATUS(?: DO PLANTEL)? PARA\s+(.*)")
+
+
+def _status_mov(texto) -> str | None:
+    """Status novo de uma linha da aba MOVIMENTAÇÕES, ou None se a linha não troca status."""
+    m = RX_STATUS_MOV.search(_norm(texto))
+    if not m:
+        return None
+    st = re.split(r"\s+-\s+|[.,;]|\bESTAVA\b", m.group(1))[0]
+    return st.replace('"', "").strip() or None
+
+
+def _status_mov_fora(st: str) -> bool:
+    """Status da MOVIMENTAÇÕES que tira o animal da casa. 'VENDIDO' sozinho não:
+    vendido continua na fazenda até ser entregue."""
+    return any(p in st for p in ("ENTREGUE", "OBITO", "DOAD", "DEVOLVID"))
+
+
+_MOV_FORA_CACHE: dict = {}
+_MOV_FORA_AVISADOS: set = set()
+
+
+def _saiu_pela_movimentacao() -> dict:
+    """{nome sem cotista: (status, data)} de quem a ÚLTIMA troca de status na aba
+    MOVIMENTAÇÕES tira da casa (entregue, óbito, doado, devolvido).
+
+    O haras lança a movimentação e só depois atualiza a aba PLANTEL. Em 18/12/2026 a
+    PITAYA DA PAO GRANDE e o LAMBADA x OLIMPO RECEP 465, entregues em 11/12 e já
+    publicados como saída naquela semana, seguiam 'VENDIDO PENDENTE DE SAIDA' e
+    'PLANTEL' na PLANTEL e voltaram para o headcount da Fazenda (+2) e para a lista
+    de vendidos pendentes. Mesma ideia do FORA_NA_MAO, sem lista à mão."""
+    src = _latest_no_plantel("*CONTROLE_DE_PLANTEL_PAO_GRANDE_*.xlsx", "controle mensal")
+    if src in _MOV_FORA_CACHE:
+        return _MOV_FORA_CACHE[src]
+    wb = _load(src)
+    ultimo = {}
+    hoje = date.today()
+    for i, r in enumerate(wb["MOVIMENTAÇÕES"].iter_rows(values_only=True)
+                          if "MOVIMENTAÇÕES" in wb.sheetnames else [], start=1):
+        if i < 3 or len(r) < 5 or not r[2]:
+            continue
+        d, st = _dt(r[3]), _status_mov(r[4])
+        if not d or not st or d > hoje:
+            continue
+        k = _sem_cotista(r[2])
+        if k not in ultimo or d >= ultimo[k][1]:
+            ultimo[k] = (st, d)
+    # 'Entregue' na MOVIMENTAÇÕES só vale com a SAÍDA lançada na SAIDAS-ENTRADAS: a
+    # LOTERIA DA PAO GRANDE está 'VENDIDO E ENTREGUE' desde 30/10/2026 lá, segue na
+    # fazenda (pendente no relatório do haras) e não tem saída. Óbito dispensa.
+    saidas = set()
+    for i, r in enumerate(wb["SAIDAS-ENTRADAS"].iter_rows(values_only=True)
+                          if "SAIDAS-ENTRADAS" in wb.sheetnames else [], start=1):
+        if i < 3 or len(r) < 6 or not r[1] or not str(r[1]).strip():
+            continue
+        d = _dt(r[4])
+        if d and d <= hoje and _classificar_se(_norm(r[5]), _s(r[1]))[0] == "SAIDA":
+            saidas.add(_sem_cotista(r[1]))
+    wb.close()
+    out = {k: v for k, v in ultimo.items() if _status_mov_fora(v[0])
+           and (v[0].startswith("OBITO") or k in saidas)}
+    _MOV_FORA_CACHE[src] = out
+    return out
+
+
+def _fora_pela_movimentacao(nome, status_planilha) -> tuple | None:
+    """(status, data) se a MOVIMENTAÇÕES já tirou da casa um animal que a PLANTEL
+    ainda conta. Avisa uma vez por animal."""
+    v = _saiu_pela_movimentacao().get(_sem_cotista(nome))
+    if not v:
+        return None
+    k = _sem_cotista(nome)
+    # PLANTEL já atualizada: nada a avisar
+    if k not in _MOV_FORA_AVISADOS and not _status_mov_fora(_norm(status_planilha)):
+        _MOV_FORA_AVISADOS.add(k)
+        print(f"  [movimentação] {k}: {v[0]} em {v[1].strftime('%d/%m/%Y')} na "
+              f"MOVIMENTAÇÕES, PLANTEL ainda diz {_s(status_planilha)!r} — fora da conta")
+    return v
 
 
 def _acumulado_planejamento(wb) -> int:
@@ -1032,6 +1144,22 @@ def build_producao(rep: Report, ini: date, fim: date):
     # ESTAÇÃO fica como conferência: divergir significa lançamento faltando em um dos
     # dois lados, e isso tem de aparecer em vez de escolher um número calado.
     nasc_roster = _nascimentos_do_roster(ini, fim)
+    # Potro que nasceu e morreu (só a MOVIMENTAÇÕES tem, ver _mortes_do_plantel): é
+    # nascimento E óbito. Fica fora do Δ do headcount, nunca contou como animal.
+    recs = {_chave_recep(n.get("receptora")) for n in nasc_roster if n.get("receptora")}
+    nasc_obito = []
+    for m in mortes_plantel:
+        if not m.get("nasceu"):
+            continue
+        mr = RE_PRODUTO.search(_norm(m["animal"]))
+        rec = mr.group(1) if mr else None
+        if rec and _chave_recep(rec) in recs:
+            continue
+        nasc_obito.append({"produto": m["animal"], "mae": m.get("mae"), "pai": m.get("pai"),
+                           "receptora": rec, "socio": m.get("socio"), "data": m["data"],
+                           "local": m.get("local")})
+    nasc_roster = nasc_roster + nasc_obito
+    rep.producao["nascimentos_obito"] = len(nasc_obito)
     rep.producao["nascimentos_estacao"] = len(nascimentos)
     if len(nasc_roster) != len(nascimentos):
         print(f"  [nascimentos] roster mensal {len(nasc_roster)} x aba ESTAÇÃO "
@@ -2125,6 +2253,9 @@ def _plantel_por_status(src: Path | None = None, quando: date | None = None) -> 
     O nome do animal NÃO é identidade aqui: o mensal batiza o potro
     (`PRINCIPE MN DA PAO GRANDE`) enquanto o semanal o descrevia pelo cruzamento
     (`MACHO LIBRA DA PAO GRANDE X OLIMPO DO MH`). Quem identifica é nome+MAE+PAI."""
+    # só o fechamento semanal (sem src/quando) aplica a MOVIMENTAÇÕES por cima da
+    # PLANTEL; o comitê reconstrói mês fechado e não muda
+    semanal = src is None and quando is None
     if src is None:
         src = _latest_no_plantel("*CONTROLE_DE_PLANTEL_PAO_GRANDE_*.xlsx", "controle mensal")
     wb = _load(src)
@@ -2150,6 +2281,10 @@ def _plantel_por_status(src: Path | None = None, quando: date | None = None) -> 
         if not _status_conta(r[L["status"]]):
             fora["status"] += 1
             _fora_linha(descartadas, r, L, "status fora do plantel")
+            continue
+        if semanal and _fora_pela_movimentacao(nome, r[L["status"]]):
+            fora["movimentacao"] = fora.get("movimentacao", 0) + 1
+            _fora_linha(descartadas, r, L, "saiu pela MOVIMENTAÇÕES, PLANTEL desatualizada")
             continue
         if _norm(_sem_cotista(nome)) in overrides:
             fora["na_mao"] = fora.get("na_mao", 0) + 1
@@ -2304,6 +2439,9 @@ def _status_plantel_mensal() -> dict:
         if not nome:
             continue
         status_plantel = _norm(r[L["status"]])
+        # entregue/óbito já lançado na MOVIMENTAÇÕES não é mais pendente (PITAYA, 18/12/2026)
+        if _fora_pela_movimentacao(nome, status_plantel):
+            continue
         categoria, local = _norm(r[L["categoria"]]), _s(r[L["local"]])
         m_rec = RE_PRODUTO.search(_norm(nome))
         soc = _limpa_socio(r[COL_MENSAL_NOME_SOCIO]) if len(r) > COL_MENSAL_NOME_SOCIO else None
@@ -3941,7 +4079,8 @@ def _conferir_delta(rep: Report):
         # nascimento manual fica fora do Δ: o potro não está no plantel (ver _aplica_manual)
         nasc = ((rep.producao.get("nascimentos") or 0)
                 + len(rep.detalhe.get("nascimentos_atrasados") or [])
-                - (rep.producao.get("nascimentos_manual") or 0))
+                - (rep.producao.get("nascimentos_manual") or 0)
+                - (rep.producao.get("nascimentos_obito") or 0))
         lancadas ={_norm(e.get("animal")) for e in (rep.detalhe.get("saidas_diff") or [])
                     + (rep.detalhe.get("saidas_plantel") or [])}
         saiu_com_lancamento = {n for n in sairam if _norm(n) in lancadas}
