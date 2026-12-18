@@ -678,9 +678,15 @@ function movimentacaoDoMes(mes){
        valor idênticos em jan e fev/26 e comissão vazia em janeiro, R$ 8.925 em
        fevereiro — o haras lançou a comissão da compra de out/2025 com atraso. A
        Controladoria já contava desde dez/25. Isso é correção de base, e como
-       movimentação virava R$ 8.925 sem causa no fechamento de fevereiro. */
+       movimentação virava R$ 8.925 sem causa no fechamento de fevereiro.
+       Desde COMISSAO_DESDE a comissão da linha ENTRA na movimentação dela (ver
+       `dCom` no fim do laço): compra leva a comissão paga, venda leva a que sai. */
     const p0 = a ? q0 * v0 : 0;
     const p1 = b ? q1 * v1 : 0;
+    const comMes = mes >= COMISSAO_DESDE;
+    const c0 = comMes && a ? comissaoDaLinha(a, ixa) : 0;
+    const c1 = comMes && b ? comissaoDaLinha(b, ixb) : 0;
+    const dCom = +(c1 - c0).toFixed(2);
     const nomeAtual = b ? norm(b[ixb.nome]) : (a ? norm(a[ixa.nome]) : '');
     const posterior = posteriores[nomeAtual] || null;
     const ren = renomes.find(r => r.chave === k);
@@ -733,8 +739,8 @@ function movimentacaoDoMes(mes){
     const cad = mes >= EVENTOS_DESDE && a && b && q0 > 0 && v0 > 0 && !ehRecep
       ? eventosEmOrdem(itensLog, q0, v0, q1) : null;
     // eventos que se anulam (50% -> 100% -> 50%) não deixam o animal sumir do mês
-    if (Math.abs(p1 - p0) < 0.01 && !ren && !mudouStatus && !mudouLocal && !nasceu && !trocouDono
-        && !mexeuRecep && a && b && !(cad && cad.evs.length)) continue;
+    if (Math.abs(p1 - p0) < 0.01 && Math.abs(dCom) < 0.01 && !ren && !mudouStatus && !mudouLocal
+        && !nasceu && !trocouDono && !mexeuRecep && a && b && !(cad && cad.evs.length)) continue;
 
     const dono = donoDaLinha(linha, ixL);
     const donoAnt = a ? donoDaLinha(a, ixa) : dono;
@@ -790,6 +796,7 @@ function movimentacaoDoMes(mes){
        conhece status, categoria e histórico, e mantém a chave da linha. */
     const pelaOrdem = cad ? movsDaCorrente(cad, k, hist, p0, p1, itensLog) : [];
     const evs = eventosDoMes(itensLog, q0, q1, v1 || v0);
+    const inicio = movs.length;
     if (recep) {
       recep.forEach((perna, i) =>
         empurra(`${k}#r${i + 1}`, perna.valor, perna.classe, [perna.item], perna.rotulo));
@@ -829,6 +836,27 @@ function movimentacaoDoMes(mes){
                 historico: histPorNome[chaveLog(linha[ixL.nome])] || [],
                 receptoras: ehLinhaReceptoras(linha[ixL.nome])}),
         itensLog, null);
+    }
+    /* Comissão (Arthur, 18/12/2026): o saldo do resumo é cota × valor + comissão,
+       então a variação da comissão tem de estar numa movimentação, senão as linhas
+       do resumo não fecham no saldo final. Em nov/26 a FARADIBA SAPECADO entrou com
+       R$ 500.000 + R$ 42.500 de comissão do leilão e cada EMBRIAO A COLETAR -
+       FETICHE CAR X MAJESTOSO ELFAR com R$ 45.000 + R$ 3.825, e o resumo mostrava
+       só os 500.000 e os 45.000. A comissão vai para o movimento do mesmo sentido
+       (compra que entra, venda que sai); não havendo, para o último do animal. */
+    if (Math.abs(dCom) >= 0.01) {
+      const meus = movs.slice(inicio);
+      const alvo = meus.find(x => Math.sign(x.delta) === Math.sign(dCom)) || meus[meus.length - 1];
+      if (alvo) {
+        alvo.delta = +(alvo.delta + dCom).toFixed(2);
+        alvo.delta_carla = +(alvo.delta_carla + noEsc(dono, c1) - noEsc(donoAnt, c0)).toFixed(2);
+        alvo.delta_ce = +(alvo.delta_ce + (emCE(dono) ? c1 : 0) - (emCE(donoAnt) ? c0 : 0)).toFixed(2);
+        alvo.comissao = {ant: c0, atual: c1, delta: dCom};
+        if (alvo.ev_fim != null) alvo.ev_fim += dCom;
+        else { alvo.patr_ant = p0 + c0; alvo.patr_atual = p1 + c1; }
+        // só a comissão mudou: não é "sem efeito", alguém tem de dizer a causa
+        if (['sem_efeito', 'renome'].includes(alvo.sugestao)) alvo.sugestao = null;
+      }
     }
   }
   /* Ocorrência de local que o registro do mês traz e a planilha não mostra: o LEGADO
@@ -1307,6 +1335,9 @@ function classeDoEvento(e, hist, estrito){
 
    Antes de nov/26 nada disto roda: mês fechado não muda de número. */
 const EVENTOS_DESDE = '2026-11';
+/* Comissão na movimentação (ver `dCom` em movimentacaoDoMes): só daqui em diante,
+   para os meses fechados não mudarem de número. */
+const COMISSAO_DESDE = '2026-11';
 const RX_PCT_PARA = /(?:PORCENTAGEM|COTA|\bA\s+%)\s+PARA\s+([\d.,]+)\s*%/g;
 const RX_COTA_DE_PARA_G = new RegExp(RX_COTA_DE_PARA.source, 'g');
 const RX_VALOR_PARA = /VALOR\s+(?:DE\s+R\s*\$\s*[\d.,]+\s+)?PARA\s+R\s*\$\s*([\d.,]+)/g;
@@ -2643,7 +2674,9 @@ function detalheMov(m, fin){
       <span><i>movimentação</i><b class="${clsN(m.delta)}">${rs(m.delta)}</b></span>
       <span class="seta-conta">→</span>
       <span><i>${ev ? 'depois do evento' : 'valor final'}</i><b>${rs(ev ? m.ev_fim : m.patr_atual)}</b></span>
-      ${m.cota_atual ? `<span class="conta-obs">${ev ? 'fim do mês: ' : ''}${pct(m.cota_atual)} de ${rs(m.valor_atual)}</span>` : ''}
+      ${m.cota_atual ? `<span class="conta-obs">${ev ? 'fim do mês: ' : ''}${pct(m.cota_atual)} de ${rs(m.valor_atual)}${
+        m.comissao && m.comissao.atual ? ` + comissão ${rs(m.comissao.atual)}` : ''}</span>` : ''}
+      ${m.comissao ? `<span class="conta-obs">inclui ${rs(m.comissao.delta)} de comissão</span>` : ''}
     </div>
     ${(m.log || []).map(l => `<p class="ficha-log">${dataBR(l.data)} · ${esc(l.ocorrencia)}</p>`).join('')}
     ${!m.evento ? '' : `<p class="ficha-log sem-log">${esc(m.evento)}</p>`}
@@ -2930,8 +2963,13 @@ function subChecks(){
      somaArquivo('cota') + efeitoCorr('cota'), somaArquivo('cota'), 'info-cota']);
   // sem o mês anterior carregado não há 'inicial': o check acusaria diferença
   // que é só ausência de base
-  if (ant) linhas.push(
-    ['Plantel da Carla (cota × valor) = inicial + movimentações do mês', fimProp, iniProp + movC]);
+  /* Desde COMISSAO_DESDE a comissão está nas movimentações (pedido do Arthur,
+     18/12/2026), então o check passa para a régua do saldo do resumo: cota × valor
+     + comissão. Antes disso fica na régua sem comissão, que é a dos meses fechados. */
+  const comComissao = ST.mes >= COMISSAO_DESDE;
+  if (ant) linhas.push(comComissao
+    ? ['Plantel da Carla (cota × valor + comissão) = inicial + movimentações do mês', fimC, iniC + movC]
+    : ['Plantel da Carla (cota × valor) = inicial + movimentações do mês', fimProp, iniProp + movC]);
 
   /* Confronto com o resumo: o que as movimentações do mês somam tem de ser o que
      o Resumo Contábil publica no mês. Divergir quer dizer que dinheiro caiu numa
