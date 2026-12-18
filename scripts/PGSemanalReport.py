@@ -605,7 +605,7 @@ def _acumulado_grupo(safra: str = SAFRA_ATUAL) -> dict:
         if aba not in wb.sheetnames:
             print(f"  [acumulado] aba {aba!r} não existe em {src.name} — fatia zerada")
             continue
-        iest = ist = idoa = igar = irec = icot = isoc = None
+        iest = ist = idoa = igar = irec = icot = isoc = idat = None
         for i, r in enumerate(wb[aba].iter_rows(values_only=True), start=1):
             if i == HDR_ROW_ACUMULADO:
                 iest = _col_idx(r, "ESTACAO")
@@ -621,10 +621,17 @@ def _acumulado_grupo(safra: str = SAFRA_ATUAL) -> dict:
                     except KeyError:
                         return None
                 icot, isoc = _opt("COTA PG"), _opt("COMPRADOR/SOCIO")
+                idat = _opt("DATA")
                 continue
             if i <= HDR_ROW_ACUMULADO or r[1] is None or not str(r[1]).strip():
                 continue
-            if _s(r[iest]) != safra:
+            # ESTACAO arrastada ('2026/2028', '2026/2029') vale a da data, como na aba
+            # ESTAÇÃO: em 18/12/2026 NERVOSA x FAVORITO e NATUREZA x JOTA QUEST vieram
+            # assim e ficavam fora do split e das chaves do grupo.
+            safra_linha = _s(r[iest])
+            if not _safra_valida(safra_linha) and idat is not None and _dt(r[idat]):
+                safra_linha = _safra_da_data(_dt(r[idat]))
+            if safra_linha != safra:
                 continue
             fatia = fatia_fixa or ("vendido" if _norm(r[ist]) == "VENDIDO" else "socio")
             out[fatia] += 1
@@ -782,6 +789,12 @@ def build_producao(rep: Report, ini: date, fim: date):
     ws = wb["ESTAÇÃO"]
     embrioes, perdas_outras_safras = [], []
     _SAFRA_PARICAO_PENDENTE.clear()
+    # Embriões que o haras já pôs na planilha do grupo (as duas safras): ver o
+    # "confirmado pelo grupo" no loop abaixo.
+    grupo = _acumulado_grupo()
+    chaves_grupo = set(grupo["chaves"])
+    if SAFRA_PROXIMA:
+        chaves_grupo |= _acumulado_grupo(SAFRA_PROXIMA)["chaves"]
     for i, r in enumerate(ws.iter_rows(values_only=True), start=1):
         if i < 3 or r[0] is None:
             continue
@@ -827,6 +840,14 @@ def build_producao(rep: Report, ini: date, fim: date):
         # perda depois da confirmação não volta para a conta.
         consolidado = _norm(r[17])
         confirmado = consolidado == "OK" or (_s(r[12]) == "+" and consolidado != "NAO OK")
+        # Sem 15D ainda, mas LAVADO '+' e já na planilha do grupo: o haras conta como
+        # confirmado da semana. Em 18/12/2026 NATUREZA x JOTA QUEST DO YURI (TE 18/12,
+        # recep 408) estava no relatório deles e fora daqui. Diagnóstico '-' em
+        # qualquer exame derruba.
+        if (not confirmado and consolidado != "NAO OK" and _s(r[10]) == "+"
+                and not any((_s(r[k]) or "").startswith("-") for k in (12, 13, 14, 15))
+                and _chave_embriao(r[2], r[3], r[11]) in chaves_grupo):
+            confirmado = True
         # QUANDO ele conta como confirmado: no primeiro diagnóstico positivo, que é
         # o exame de 15 dias contado da TE/coleta. Era IA + 60 dias, e isso jogava
         # o embrião dois meses pra frente: em 04/09/2026 o JAVA DA PAO GRANDE x
@@ -898,7 +919,6 @@ def build_producao(rep: Report, ini: date, fim: date):
     # parição e aborto ficam registrados na mesma linha —, então a contagem já é
     # cumulativa. O grupo (EMBRIÕES E MATRIZES) segue sendo lido só para o split por
     # fatia e para a lista arquivada.
-    grupo = _acumulado_grupo()
     rep.fontes["embrioes_matrizes"] = grupo["fonte"]
     _LINHAS_BRUTAS["grupo"] = grupo["linhas"]
     acumulado_planejamento = _acumulado_planejamento(wb)
