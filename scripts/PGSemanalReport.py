@@ -4145,12 +4145,9 @@ def _conferir_delta(rep: Report):
     else:
         rep.headcount["delta_entradas"] = ent
         rep.headcount["delta_saidas"] = sai
-    # Entrada manual (embrião comprado, ver _aplica_manual) entra na abertura do Δ
-    # (Arthur, 18/12/2026: "deveria estar no +1"), mesmo fora do headcount. Só na
-    # abertura: a conferência abaixo segue com `ent`, sem ela.
-    man = rep.saidas.get("entradas_manual") or 0
-    if man and rep.headcount.get("delta_entradas") is not None:
-        rep.headcount["delta_entradas"] += man
+    # Entrada manual (embrião a coletar, ver _aplica_manual) NÃO entra no Δ: o Δ
+    # abre o headcount (animais + receptoras) e embrião só conta quando nasce. Em
+    # 18/12/2026 ela foi para o '+' e o haras viu 181 → 181 com '+1 / −0'.
     delta = rep.headcount.get("delta")
     if None in (ent, sai) or delta is None:
         return
