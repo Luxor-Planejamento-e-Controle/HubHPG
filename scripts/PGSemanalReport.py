@@ -4035,8 +4035,8 @@ def _aplica_manual(rep: Report):
     # Entrada que a SAIDAS-ENTRADAS não tem (Arthur, 18/12/2026): EMBRIAO A COLETAR -
     # FETICHE CAR x MAJESTOSO ELFAR, comprado em leilão (MOVIMENTAÇÕES de 03/11/2026) e
     # só agora lançado no plantel. 'entradas' em semanal_manual.json, só na semana em
-    # que foi escrito: entra em 'Entradas na semana' com a OBS, fora do headcount e do
-    # Δ (embrião não é animal contado).
+    # que foi escrito: entra em 'Entradas na semana' com a OBS e no '+' do Δ; fica fora
+    # do headcount (embrião não é animal contado).
     ent_man = _manual(rep.semana_atual).get("entradas") or []
     if ent_man:
         lista = rep.detalhe.get("entradas_diff") or []
@@ -4145,6 +4145,12 @@ def _conferir_delta(rep: Report):
     else:
         rep.headcount["delta_entradas"] = ent
         rep.headcount["delta_saidas"] = sai
+    # Entrada manual (embrião comprado, ver _aplica_manual) entra na abertura do Δ
+    # (Arthur, 18/12/2026: "deveria estar no +1"), mesmo fora do headcount. Só na
+    # abertura: a conferência abaixo segue com `ent`, sem ela.
+    man = rep.saidas.get("entradas_manual") or 0
+    if man and rep.headcount.get("delta_entradas") is not None:
+        rep.headcount["delta_entradas"] += man
     delta = rep.headcount.get("delta")
     if None in (ent, sai) or delta is None:
         return
