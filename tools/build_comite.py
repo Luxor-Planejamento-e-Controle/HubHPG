@@ -147,12 +147,14 @@ def pend(n, titulo, sub, fonte, motivo, edita=None):
 def brl_curto(v):
     if v is None:
         return "—"
+    # meio pra longe do zero, como a planilha: o format arredonda o binário e
+    # 3.050.000 saía 'R$ 3,0M' com a tabela ao lado dizendo R$ 3.050k
     s, a = ("-" if v < 0 else ""), abs(v)
     if a >= 1e6:
-        return f"{s}R$ {a/1e6:.1f}M".replace(".", ",")
+        return f"{s}R$ {int(a / 1e5 + 0.5) / 10:.1f}M".replace(".", ",")
     if a >= 1e3:
-        return f"{s}R$ {a/1e3:.0f}k"
-    return f"{s}R$ {a:.0f}"
+        return f"{s}R$ {int(a / 1e3 + 0.5)}k"
+    return f"{s}R$ {int(a + 0.5)}"
 
 
 def brl_mil(v):
@@ -1092,6 +1094,17 @@ def slides_investimentos(m, ano):
         if bloco == "ANIMAIS E PRODUTOS" and v is not None and a:
             por_mes[k]["itens"].append({"desc": desc_investimento(b, a), "valor": v})
     wb.close()
+    # Compra parcelada vem uma linha por parcela: nov/2026 teve 60 de R$ 1.500 (os
+    # dois 25% do embrião Fetiche Car × Majestoso Elfar) e o mês saiu numa página
+    # de 65 linhas, ilegível. Mesma descrição e mesmo favorecido viram uma linha.
+    for x in por_mes.values():
+        grupos = {}
+        for it in x["itens"]:
+            grupos.setdefault(it["desc"], []).append(it["valor"])
+        x["itens"] = [{"desc": d if len(vs) == 1 else
+                       f"{d} — {len(vs)}× {brl_cheio(vs[0])}" if len(set(vs)) == 1 else
+                       f"{d} — {len(vs)} lançamentos", "valor": sum(vs)}
+                      for d, vs in grupos.items()]
     meses = []
     for k in range(1, m + 1):
         x = por_mes.get(k) or {"total": 0.0, "itens": []}
@@ -1124,7 +1137,11 @@ def desc_investimento(desc: str, quem: str) -> str:
     """Linha da compra como o relatório escreve: 'Ref. Canc. 25% Nióbio da PG — IV
     Semana de Negócios PG (Vitor Bezerra de Menezes Picanço)'. Tira a data que a
     controladoria cola no fim e troca os separadores; o texto continua o dela."""
-    d = " ".join(str(desc or "").split())
+    # só a primeira linha: o resto da célula é 'PARCELA 02-30' e 'OBS: ...', com a
+    # quebra do Excel escapada como _x000D_
+    d = re.split(r"_x000[dD]_|[\r\n]", str(desc or ""))[0]
+    d = " ".join(re.sub(r"[\[\]]", " ", d).split())       # 'LE CANTON]' numa das parcelas
+    d = re.sub(r"(?i)\s*[-–]?\s*PARCELA\s*\d+\s*[-/]\s*\d+\s*$", "", d)
     # a controladoria cola no fim o mês de referência ('- AGOSTO/2026') e, às
     # vezes, a cláusula inteira do contrato; no slide a compra é uma linha só
     d = re.sub(r"(?i)\s*[-–]?\s*(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)[A-ZÇ]*/20\d\d\b.*$", "", d)
@@ -1477,6 +1494,7 @@ def resumo_movimentacao(ano: int, m: int):
 
 
 def slide_movimentacao(m, ano):
+    mais = lambda v: ("+" if (v or 0) > 0 else "") + brl_curto(v or 0)
     rc, _ = resumo_movimentacao(ano, m)
     meses = [k for k in range(1, m + 1) if k in rc]
     if meses:
@@ -1486,12 +1504,18 @@ def slide_movimentacao(m, ano):
         ab = ABR[meses[-1] - 1]
         return {"t": "movimentacao", "n": 12, "titulo": f"RESUMO DA MOVIMENTAÇÃO DO PLANTEL — {ano}",
                 "sub": "",
-                "kpis": [{"v": ("+" if u.get("producao", 0) > 0 else "") + brl_curto(u.get("producao", 0)),
+                # um cartão por linha da tabela (Arthur, 18/12/2026: compras e
+                # reavaliação faltavam em cima — nov/26 teve R$ 608k e R$ 3,05M)
+                "kpis": [{"v": mais(u.get("compras", 0)), "l": f"Compras {ab}",
+                          "s": f"{mes_nome} {ano}", "cor": "ardosia"},
+                         {"v": mais(u.get("producao", 0)),
                           "l": f"Produção Emb. {ab}", "s": f"{mes_nome} {ano}", "cor": "navy"},
                          {"v": brl_curto(u.get("vendas", 0)), "l": f"Baixa Vendas {ab}",
                           "s": f"{mes_nome} {ano}", "cor": "vinho"},
                          {"v": brl_curto(u.get("mortes", 0)), "l": f"Mortes/Doações {ab}",
                           "s": f"{mes_nome} {ano}", "cor": "vermelho"},
+                         {"v": mais(u.get("reaval", 0)), "l": f"Reavaliação {ab}",
+                          "s": f"{mes_nome} {ano}", "cor": "ouro"},
                          {"v": brl_curto(u.get("saldo_fim", 0)), "l": f"Saldo Final {ab}",
                           "s": "Haras PG", "cor": "azul"}],
                 "cols": ["TÍTULO"] + [ABR[k - 1].upper() for k in meses], "rows": rows}
@@ -1510,10 +1534,13 @@ def slide_movimentacao(m, ano):
     u = a.iloc[-1]
     return {"t": "matriz", "n": 12, "titulo": f"RESUMO DA MOVIMENTAÇÃO DO PLANTEL — {ano}",
             "sub": "",
-            "kpis": [{"v": brl_curto(u["producao"]), "l": "Produção Emb.", "s": cols[-1]},
-                     {"v": brl_curto(u["venda"]), "l": "Baixa Vendas", "s": cols[-1]},
-                     {"v": brl_curto(u["morte"] + u["doacao"]), "l": "Mortes/Doações", "s": cols[-1]},
-                     {"v": brl_curto(u["saldo_fim"]), "l": "Saldo Final", "s": "Haras PG"}],
+            "kpis": [{"v": mais(u["compra"]), "l": "Compras", "s": cols[-1], "cor": "ardosia"},
+                     {"v": mais(u["producao"]), "l": "Produção Emb.", "s": cols[-1], "cor": "navy"},
+                     {"v": brl_curto(u["venda"]), "l": "Baixa Vendas", "s": cols[-1], "cor": "vinho"},
+                     {"v": brl_curto(u["morte"] + u["doacao"]), "l": "Mortes/Doações", "s": cols[-1],
+                      "cor": "vermelho"},
+                     {"v": mais(u["reaval"]), "l": "Reavaliação", "s": cols[-1], "cor": "ouro"},
+                     {"v": brl_curto(u["saldo_fim"]), "l": "Saldo Final", "s": "Haras PG", "cor": "azul"}],
             "cols": cols, "rows": rows}
 
 
