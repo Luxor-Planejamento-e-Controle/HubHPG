@@ -51,6 +51,12 @@ alter table user_dashboard_access drop constraint if exists user_dashboard_acces
 alter table user_dashboard_access add constraint user_dashboard_access_dashboard_check
   check (dashboard in ('semanal','comite','auditoria','plantel','gastos','sgpg','gastos_casa','embrioes'));
 
+-- Botão "Atualizar dados" (fila hub_job): pedido de aba nova também exige a check
+-- recriada. `if exists` porque a tabela nasce na migration da fila, não aqui.
+alter table if exists hub_job drop constraint if exists hub_job_tipo_check;
+alter table if exists hub_job add constraint hub_job_tipo_check
+  check (tipo in ('semanal','comite','gastos','gastos_casa','embrioes'));
+
 -- ---------------------------------------------------------------------
 -- 3) Helpers. SECURITY DEFINER para as policies não recursarem na própria
 --    tabela (policy de allowed_users consultando allowed_users = loop).
