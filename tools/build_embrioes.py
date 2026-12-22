@@ -327,14 +327,32 @@ def _fora(e: dict) -> str | None:
     return None
 
 
-def _nascido(doadora, receptora, desde, nasc: list[dict]) -> dict | None:
-    k = (_receptora(receptora), _w1(doadora))
+def _casa_nascimento(n: dict, doadora, garanhao, receptora, desde) -> bool:
+    """O potro do roster é deste embrião? Mesma doadora e garanhão, nascido entre 280 e
+    400 dias depois da data da linha, e mesma receptora quando o roster a diz. Potro
+    que já ganhou nome ('QUANTICO DA PAO GRANDE') vem sem receptora no nome."""
+    if (_w1(n.get("mae")), _w1(n.get("pai"))) != (_w1(doadora), _w1(garanhao)):
+        return False
+    if n.get("receptora") and _receptora(n["receptora"]) != _receptora(receptora):
+        return False
+    d = date.fromisoformat(n["data"])
+    if desde is None:
+        return bool(n.get("receptora"))
+    return desde + timedelta(days=280) <= d <= desde + timedelta(days=400)
+
+
+def _nascido(doadora, garanhao, receptora, desde, nasc: list[dict],
+             todas: list[tuple]) -> dict | None:
+    """Nascimento do roster que é desta linha. Sem receptora no roster e com mais de
+    uma linha que serviria (duas LOUCURA x FIGO da mesma safra), não decide: a linha
+    fica, porque tirar a errada é pior que esperar o haras lançar a parição."""
     for n in nasc:
-        if (_receptora(n.get("receptora")), _w1(n.get("mae"))) != k:
+        if not _casa_nascimento(n, doadora, garanhao, receptora, desde):
             continue
-        d = date.fromisoformat(n["data"])
-        if desde is None or d > desde + timedelta(days=200):
-            return n
+        if not n.get("receptora") and sum(
+                1 for t in todas if _casa_nascimento(n, *t)) > 1:
+            continue
+        return n
     return None
 
 
@@ -379,6 +397,8 @@ def atualizar(wb, estacao: list[dict], matrizes: list[dict], locais: dict,
         return int(v) if isinstance(v, float) and v.is_integer() else v
 
     # 1) A NASCER: saídas e mudanças de cota
+    todas = [(col(l, ip, "DOADORA"), col(l, ip, "GARANHAO"), col(l, ip, "RECEPTORA"),
+              _data(col(l, ip, "DATA"))) for l in pg]
     fica = []
     for linha in pg:
         d, g, r = col(linha, ip, "DOADORA"), col(linha, ip, "GARANHAO"), col(linha, ip, "RECEPTORA")
@@ -387,7 +407,7 @@ def atualizar(wb, estacao: list[dict], matrizes: list[dict], locais: dict,
         rot = _rotulo(d, g, r)
         motivo = _fora(e) if e else None
         if not motivo:
-            n = _nascido(d, r, quando, nasc)
+            n = _nascido(d, g, r, quando, nasc, todas)
             if n:
                 motivo = f"nasceu em {date.fromisoformat(n['data']):%d/%m/%Y} (roster do plantel)"
         if motivo:
@@ -431,7 +451,8 @@ def atualizar(wb, estacao: list[dict], matrizes: list[dict], locais: dict,
         if k in presentes:
             continue
         quando = e["ovulacao"] or e["ia"]
-        if _nascido(e["doadora"], e["receptora"], quando, nasc):
+        if _nascido(e["doadora"], e["garanhao"], e["receptora"], quando, nasc,
+                    [(e["doadora"], e["garanhao"], e["receptora"], quando)]):
             continue
         presentes.add(k)
         dt = datetime.combine(quando, datetime.min.time()) if quando else None
