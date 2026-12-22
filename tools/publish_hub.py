@@ -151,7 +151,8 @@ def baixa(url, key, dest: str, alvo: Path) -> bool:
     e volta descompactado dentro de `alvo`."""
     r = requests.get(f"{url}/storage/v1/object/{BUCKET}/{dest}",
                      headers={"Authorization": f"Bearer {key}"}, timeout=180)
-    if r.status_code == 404:
+    # o storage do Supabase responde objeto ausente como HTTP 400 com corpo 404/NoSuchKey
+    if r.status_code == 404 or "NoSuchKey" in r.text[:300]:
         print(f"[skip] {dest} ainda não existe no bucket")
         return False
     if r.status_code >= 300:
