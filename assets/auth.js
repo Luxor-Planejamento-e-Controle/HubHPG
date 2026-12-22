@@ -27,6 +27,10 @@ const HUB_DATASETS = {
   semanal: { file:'semanal.html', html:'semanalHtml' },
   comite:  { file:'comite.json',  json:'comiteSpec'  },
   plantel: { file:'plantel.json', json:'plantelMov'  },
+  /* Planilha do grupo "EMBRIÕES E MATRIZES" (tools/build_embrioes.py). O xlsx e os
+     PDFs moram no mesmo bucket com o prefixo 'embrioes.' e a aba baixa por URL
+     assinada na hora do clique — não entram aqui. */
+  embrioes: { file:'embrioes.json', json:'embrioesSpec' },
   /* HTML autocontido, como o semanal. Quem publica é a rotina
      `publicar_gastos_haras` do Function App, que lê a planilha do Drive — não
      sai deste repo (ver o comentário no tools/publish_hub.py). */

@@ -124,15 +124,19 @@ def _prepara_nuvem(env: dict, job: dict) -> list[str]:
     import publish_hub
     import sync_drive
     comite = job["tipo"] == "comite"
-    t = time.time()
-    n = publish_hub.restaurar_estado(comite=comite)
-    # O deck publicado. A auditoria monta a seção do comitê a partir dele, e no
-    # notebook ele existe (assets/comite/spec.json, gitignored): sem isto a primeira
-    # semanal na Azure (30/09/2026) publicou a auditoria só com a parte da semana.
-    url, key = publish_hub.env()
-    publish_hub.baixa(url, key, "comite.json", REPO / "assets" / "comite" / "spec.json")
-    linhas = [f"[estado] {n} arquivo(s) restaurado(s) do bucket, mais o deck publicado "
-              f"({time.time() - t:.0f} s)"]
+    linhas = []
+    # A planilha de embriões não usa a memória da semanal nem o deck: o build baixa a
+    # própria planilha do bucket.
+    if job["tipo"] != "embrioes":
+        t = time.time()
+        n = publish_hub.restaurar_estado(comite=comite)
+        # O deck publicado. A auditoria monta a seção do comitê a partir dele, e no
+        # notebook ele existe (assets/comite/spec.json, gitignored): sem isto a primeira
+        # semanal na Azure (30/09/2026) publicou a auditoria só com a parte da semana.
+        url, key = publish_hub.env()
+        publish_hub.baixa(url, key, "comite.json", REPO / "assets" / "comite" / "spec.json")
+        linhas.append(f"[estado] {n} arquivo(s) restaurado(s) do bucket, mais o deck publicado "
+                      f"({time.time() - t:.0f} s)")
     # O espelho do Drive fica na instância (HPG_DRIVE_CACHE) e só baixa o que mudou; o
     # pedido trabalha numa cópia própria, feita sob a trava, para outro pedido não
     # trocar uma planilha no meio da leitura. copy2 mantém o mtime, que decide qual

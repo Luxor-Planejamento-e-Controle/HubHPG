@@ -45,6 +45,13 @@ PIPELINES = {
         ("publica no bucket", [PY, "tools/publish_hub.py", "comite", "estado_comite"]),
         ("headcount mensal do plantel", [PY, "tools/build_headcount_mensal.py", "--publicar"]),
     ],
+    # Planilha do grupo "EMBRIÕES E MATRIZES": parte da que está no bucket e aplica o
+    # que a estação de monta mudou (tools/build_embrioes.py). Não mexe em snapshot de
+    # semana nem no deck.
+    "embrioes": [
+        ("atualiza a planilha", [PY, "tools/build_embrioes.py"]),
+        ("publica no bucket", [PY, "tools/publish_hub.py", "embrioes"]),
+    ],
     "comite:novo": [
         ("gera o mês novo", [PY, "tools/build_comite.py", "--novo"]),
         ("publica no bucket", [PY, "tools/publish_hub.py", "comite", "estado_comite"]),

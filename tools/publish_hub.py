@@ -52,6 +52,18 @@ DATASETS = {
     # Prefixo 'plantel' = mesma policy de leitura da aba.
     "plantel_headcount": (ROOT / "bases/plantel_headcount.json", "plantel.headcount.json",
                           "application/json"),
+    # Planilha do grupo "EMBRIÕES E MATRIZES" (tools/build_embrioes.py): o JSON que a
+    # aba mostra, a planilha em si — que é também a memória do botão: o próximo clique
+    # parte dela — e os PDFs. Tudo com prefixo 'embrioes.', a mesma policy.
+    "embrioes": [
+        (ROOT / "assets/embrioes/spec.json", "embrioes.json", "application/json"),
+        (ROOT / "_cache/embrioes/embrioes.xlsx", "embrioes.xlsx",
+         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        (ROOT / "_cache/embrioes/embrioes.pg.pdf", "embrioes.pg.pdf", "application/pdf"),
+        (ROOT / "_cache/embrioes/embrioes.socios.pdf", "embrioes.socios.pdf", "application/pdf"),
+        (ROOT / "_cache/embrioes/embrioes.prenhezes.pdf", "embrioes.prenhezes.pdf",
+         "application/pdf"),
+    ],
     # A auditoria cita animal e comprador — mesma regra dos outros: bucket privado.
     "auditoria": (ROOT / "dashboards/auditoria_semanal.html", "auditoria.html",
                   "text/html; charset=utf-8"),
@@ -115,6 +127,7 @@ GERADOR = {
     "comite":  "python tools/build_comite.py",
     "auditoria": "python tools/build_auditoria.py",
     "plantel_headcount": "python tools/build_headcount_mensal.py",
+    "embrioes": "python tools/build_embrioes.py",
 }
 PADRAO = ["semanal", "comite", "auditoria"]
 
@@ -225,11 +238,12 @@ def main():
                 if not sobe(url, key, src, dest, tipo):
                     falhou.append(dest)
             continue
-        src, dest, ctype = DATASETS[nome]
+        itens = DATASETS[nome] if isinstance(DATASETS[nome], list) else [DATASETS[nome]]
         print(f"[aviso] {nome} é dado do plantel. Vai pro bucket PRIVADO, "
               f"visível só para quem tem hub_can('{nome}').")
-        if not sobe(url, key, src, dest, ctype, GERADOR.get(nome, "")):
-            falhou.append(dest)
+        for src, dest, ctype in itens:
+            if not sobe(url, key, src, dest, ctype, GERADOR.get(nome, "")):
+                falhou.append(dest)
 
     if falhou:
         sys.exit(f"Falha ao publicar: {', '.join(falhou)}")

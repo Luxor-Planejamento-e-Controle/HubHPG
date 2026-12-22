@@ -17,6 +17,7 @@ const ICON = {
   plantel:'M4 20V8l8-5 8 5v12M9 20v-6h6v6',
   gastos:'M3 3v18h18M7 15l4-5 4 3 5-7',
   sgpg:'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4',
+  embrioes:'M12 3c-3.6 0-6.5 5.4-6.5 10a6.5 6.5 0 0013 0C18.5 8.4 15.6 3 12 3z',
   /* Ícones dos SETORES (as pastas do menu, na tela de setores do Início — mesmo desenho
      do LuxorP&CHub). Nenhum repete o de uma aba: o setor não pode parecer um painel. */
   // ferradura: as rotinas do haras
@@ -30,6 +31,8 @@ const ROUTES = [
   {id:'', title:'Início', sub:'Hub do Haras Pao Grande', icon:'home', render:renderHome},
   {id:'semanal', title:'Atualização Semanal', sub:'Fechamento da semana — plantel, produção e receptoras', icon:'semanal', render:renderSemanal},
   {id:'comite', title:'Comitê Mensal', sub:'Relatório de desempenho estratégico — deck do mês', icon:'comite', render:renderComite},
+  {id:'embrioes', title:'Embriões e Matrizes', sub:'Planilha do grupo — a nascer, sócios e vendidos, prenhezes',
+   icon:'embrioes', render:renderEmbrioes},
   /* `nav` é o rótulo curto da barra lateral; `title` é o nome do arquivo que o
      controle usa, que é o que tem de aparecer no cabeçalho da página. Ao virar o
      ano, é aqui que o 2026 muda. */
@@ -66,7 +69,7 @@ const byId = id => allowed().find(r=>r.id===id) || ROUTES[0];
    abas dela. `icone` é a chave em ICON; pasta nova sem ícone cai no de pasta. */
 const MENU = [
   '',
-  {pasta:'haras', titulo:'Rotinas Haras', icone:'s_haras', itens:['semanal','comite']},
+  {pasta:'haras', titulo:'Rotinas Haras', icone:'s_haras', itens:['semanal','comite','embrioes']},
   {pasta:'sgpg', titulo:'SGPG', icone:'s_sgpg', itens:['sgpg','sgpg_casa']},
   {pasta:'gastos', titulo:'Controles de gastos', icone:'s_gastos', itens:['gastos','gastos_casa']},
   'plantel',
@@ -407,6 +410,70 @@ function _cadastroComAlteracoes(f){
 function renderComite(el){
   el.classList.add('flush');
   el.innerHTML=`<iframe class="embed" src="comite.html" title="Comitê Mensal"></iframe>`;
+}
+
+/* ---- Embriões e Matrizes ----
+   A planilha "EMBRIÕES E MATRIZES" que o haras manda no grupo, agora mantida aqui.
+   Quem monta é tools/build_embrioes.py (botão "Atualizar dados" -> pedido 'embrioes'
+   na Azure): parte da planilha guardada no bucket e aplica o que a estação de monta
+   mudou. A tela só mostra o que veio no embrioes.json e baixa os arquivos gerados
+   (xlsx e PDFs, também no bucket, sob a mesma policy hub_can('embrioes')). */
+function renderEmbrioes(el){
+  const s=window.HUB&&window.HUB.embrioesSpec;
+  const esc=v=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const topo=document.createElement('div');
+  topo.className='hj-topo emb-topo';
+  el.appendChild(topo);
+  if(window.HubJob) window.HubJob.barra(topo,'embrioes',{aoTerminar:()=>location.reload()});
+  if(!s||!s.abas){
+    el.insertAdjacentHTML('beforeend','<div class="card"><p class="desc">A planilha ainda não foi publicada no hub.</p></div>');
+    return;
+  }
+  const arquivos=[{obj:s.xlsx.obj, arquivo:s.xlsx.arquivo, rot:'Excel'}]
+    .concat((s.pdfs||[]).map(p=>({obj:p.obj, arquivo:p.arquivo, rot:'PDF — '+p.arquivo.replace(/\s\d{2}-\d{2}-\d{4}\.pdf$/,'')})));
+  const baixa=document.createElement('div');
+  baixa.className='emb-baixa';
+  baixa.innerHTML=arquivos.map((a,i)=>`<button type="button" class="btn-ghost" data-i="${i}">${esc(a.rot)}</button>`).join('');
+  topo.appendChild(baixa);
+  baixa.addEventListener('click',async ev=>{
+    const b=ev.target.closest('button[data-i]'); if(!b) return;
+    const a=arquivos[+b.dataset.i], sb=window.HUB&&window.HUB.sb;
+    if(!sb){ alert('Disponível só no hub publicado.'); return; }
+    b.disabled=true;
+    try{
+      const {data,error}=await sb.storage.from(window.HUB_BUCKET).createSignedUrl(a.obj,60,{download:a.arquivo});
+      if(error) throw error;
+      const l=document.createElement('a'); l.href=data.signedUrl; l.download=a.arquivo;
+      document.body.appendChild(l); l.click(); l.remove();
+    }catch(e){ alert('Não consegui baixar '+a.arquivo+': '+(e.message||e)); }
+    finally{ b.disabled=false; }
+  });
+
+  const quando=(()=>{try{return new Date(s.gerado_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});}catch(e){return s.gerado_em;}})();
+  const seg=document.createElement('div');
+  seg.className='seg emb-seg';
+  seg.innerHTML=s.abas.map((a,i)=>`<button type="button" data-i="${i}">${esc(a.aba)} <span class="emb-n">${a.linhas.length}</span></button>`).join('');
+  const card=document.createElement('div');
+  card.className='card emb-card';
+  el.appendChild(seg); el.appendChild(card);
+  const mostra=i=>{
+    [...seg.children].forEach((b,j)=>b.classList.toggle('on',j===i));
+    const a=s.abas[i];
+    card.innerHTML=`<div class="emb-titulo">${esc(a.titulo)}</div>
+      <div class="tbl-wrap"><table class="data emb"><thead><tr>${a.colunas.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${a.linhas.map(l=>`<tr>${l.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  };
+  seg.addEventListener('click',ev=>{const b=ev.target.closest('button[data-i]'); if(b) mostra(+b.dataset.i);});
+  mostra(0);
+
+  const mud=s.mudancas||[];
+  const rot={entrou:'entrou',saiu:'saiu',mudou:'mudou'};
+  el.insertAdjacentHTML('beforeend',`<div class="card emb-card">
+    <div class="card-title"><h2>Última atualização</h2><span class="muted">${esc(quando)}</span></div>
+    ${mud.length?`<div class="tbl-wrap"><table class="data emb"><thead><tr><th>Mudança</th><th>Aba</th><th>Embrião</th><th>Motivo</th></tr></thead>
+      <tbody>${mud.map(m=>`<tr><td><span class="emb-tag ${esc(m.tipo)}">${esc(rot[m.tipo]||m.tipo)}</span></td><td>${esc(m.aba)}</td><td>${esc(m.animal)}</td><td>${esc(m.detalhe)}</td></tr>`).join('')}</tbody></table></div>`
+      :`<p class="desc">Sem mudanças em relação à planilha anterior.</p>`}
+  </div>`);
 }
 
 /* ---- Plantel / Movimentação ----

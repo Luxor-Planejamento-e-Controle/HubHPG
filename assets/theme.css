@@ -370,3 +370,24 @@ body:not(.hub-ready) .app{visibility:hidden}
    inteira ganharia uma segunda barra de rolagem de ~58px */
 .gc-topo + .embed:not(.auto-h){height:calc(100vh - var(--topbar-h) - 58px);
   height:calc(100dvh - var(--topbar-h) - 58px)}
+
+/* ---- aba Embriões e Matrizes (renderEmbrioes) ----
+   Tabela no alinhamento da planilha do haras: doadora e garanhão à esquerda, o resto
+   centralizado. Sem ordenação por clique — a ordem é a da planilha. */
+.emb-topo{align-items:center;gap:14px;flex-wrap:wrap}
+.emb-baixa{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.emb-baixa .btn-ghost{height:34px;font-size:12.5px}
+.emb-seg{margin-bottom:12px;flex-wrap:wrap;height:auto;min-height:var(--ctl-h)}
+.emb-n{opacity:.7;font-size:11px;margin-left:4px}
+.emb-card{margin-bottom:16px}
+.emb-titulo{font-family:var(--font-serif);font-size:15px;font-weight:600;text-align:center;margin:0 0 12px}
+table.data.emb{font-size:12.5px}
+table.data.emb th{text-align:center;cursor:default;padding:9px 10px}
+table.data.emb td{text-align:center;padding:8px 10px}
+/* comprador é texto livre e longo: quebra linha em vez de empurrar a tabela */
+table.data.emb th:last-child,table.data.emb td:last-child{white-space:normal;text-align:left;min-width:180px}
+table.data.emb th:nth-child(-n+2),table.data.emb td:nth-child(-n+2){text-align:left}
+.emb-tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:20px;background:var(--surface-2)}
+.emb-tag.entrou{color:var(--pos)}
+.emb-tag.saiu{color:var(--neg)}
+.emb-tag.mudou{color:var(--amber)}
