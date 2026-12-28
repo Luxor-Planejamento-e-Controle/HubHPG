@@ -1242,6 +1242,12 @@ def build_receptoras(rep: Report):
 # haras decidir travar o divisor de novo.
 DOADORAS_INDICE = None
 
+# Doadoras novas que ainda não estão na aba PLANEJAMENTO (Arthur, 28/12/2026: 7 -> 9).
+# Contam com o mesmo filtro de LOCAL das outras, e cada run avisa. Quando o haras puser
+# a linha na PLANEJAMENTO ela passa a contar por lá (casa pelo primeiro nome, não soma
+# duas vezes) — aí a entrada sai daqui.
+DOADORAS_NA_MAO = ("FARADIBA SAPECADO", "OUSADIA TURVO DA PAO GRANDE")
+
 
 def _count_doadoras() -> int:
     """Doadoras = linhas da aba PLANEJAMENTO (ESTAÇÃO DE MONTA), não CATEGORIA
@@ -1302,6 +1308,20 @@ def _count_doadoras() -> int:
                 fora.append(f"{_s(r[1])} (LOCAL {loc})")
                 continue
         n += 1
+    na_planilha = {_norm(_s(r[1])).split(" ")[0] for r in linhas[3:] if r[1]}
+    na_mao = []
+    for nome in DOADORAS_NA_MAO:
+        if _norm(nome).split(" ")[0] in na_planilha:
+            continue
+        loc = local_de.get(_norm(nome)) if local_de is not None else None
+        if loc is not None and loc != "FAZENDA PAO GRANDE" and not loc.startswith("ARRENDAMENTO"):
+            fora.append(f"{nome} (LOCAL {loc})")
+            continue
+        na_mao.append(nome)
+        n += 1
+    if na_mao:
+        print(f"  [doadoras] {len(na_mao)} contada(s) por DOADORAS_NA_MAO, sem linha na "
+              f"PLANEJAMENTO: {', '.join(na_mao)}")
     if fora:
         print(f"  [doadoras] {len(fora)} fora da conta: " + "; ".join(fora))
     if sem_roster:
@@ -3273,6 +3293,43 @@ def _refina_afeta_headcount(rep: Report):
 # painel. O painel apaga esse texto das semanas congeladas (PGSemanalDashboard.py).
 
 
+def _receptoras_que_chegaram(rep: Report, ja_lancadas: list) -> list:
+    """Receptora que entrou na contagem e a aba SAIDAS-ENTRADAS não registrou.
+
+    A 21 e a 1033 chegaram em 23/12/2026 do Haras Morada Nova para o arrendamento,
+    prenhas de embrião comprado: estão na planilha de receptoras e no headcount, e a
+    aba não tem linha delas. O total subia 3 com a abertura dizendo +1/−0.
+
+    Só quando a aba não traz receptora nenhuma na semana: compra lançada lá vem como
+    'RECEPTORA S/N 1', sem o número da planilha, e não dá para casar uma com a outra
+    (as 9 da Estrela do Oriente, 04/12/2026, entrariam duas vezes)."""
+    if any(_norm(e.get("animal")).startswith("RECEPTORA") for e in ja_lancadas):
+        return []
+    antes = {_chave_recep_mov(_norm(k)) for k in _mapa_receptoras_anterior(rep.semana_atual)}
+    if not antes:
+        return []
+    info = _receptoras_info()
+    out = []
+    for r, local in sorted((rep.receptoras_locais or {}).items()):
+        if _chave_recep_mov(_norm(r)) in antes:
+            continue
+        i = info.get(r) or {}
+        out.append({
+            "animal": f"RECEPTORA {r}",
+            "classificacao": "ENTRADA-RECEPTORA",
+            "data": None,
+            "local_saida": None,
+            "local_entrada": _s(local),
+            "fonte": "receptoras",
+            "afeta_headcount": True,
+            "obs": " — ".join(x for x in (_s(i.get("embriao")), _s(i.get("obs"))) if x),
+        })
+    if out:
+        print(f"  [entradas] {len(out)} receptora(s) nova(s) na contagem sem linha na "
+              f"SAIDAS-ENTRADAS: " + ", ".join(e["animal"] for e in out))
+    return out
+
+
 def _entradas_lancadas_depois(semana: str) -> list:
     """ENTRADA com data de uma semana JÁ PUBLICADA que não saiu naquela publicação.
 
@@ -3471,6 +3528,7 @@ def _compute_movimento(rep: Report):
         ent, sai = rep.saidas_planilha["ENTRADA"], rep.saidas_planilha["SAIDA"]
         # entrada lançada depois do fechamento da semana dela (ver a função)
         ent = ent + _entradas_lancadas_depois(rep.semana_atual)
+        ent = ent + _receptoras_que_chegaram(rep, ent)
         # A aba SAIDAS-ENTRADAS registra a VENDA quando ela é fechada, não quando o
         # animal fisicamente sai — e o STATUS PLANTEL pode continuar 'VENDIDO
         # PENDENTE SAIDA' depois disso. Achado em 28/08/2026: INUSITADA DA PAO GRANDE
