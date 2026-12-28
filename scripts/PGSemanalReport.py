@@ -2935,16 +2935,23 @@ def _calendario_dos_snapshots(hist: dict) -> list:
     Chave = data de referência (fim da semana). Janela = docx anterior+1 .. este."""
     keys = sorted(k for k in hist if _is_iso(k))
     semanas = []
-    for i, wid in enumerate(keys):
+    ate_ant = None
+    for wid in keys:
         ref = date.fromisoformat(wid)
-        ini = (date.fromisoformat(keys[i - 1]) + timedelta(days=1)) if i > 0 else (ref - timedelta(days=7))
+        # `ate` = último dia da semana: a sexta, ou a segunda de SEMANAS_ESTENDIDAS. A
+        # semana seguinte começa no dia depois dele, e é por ele que o PDF datado do
+        # dia do run acha a sua semana.
+        ate = SEMANAS_ESTENDIDAS.get(wid, wid)
+        ini = (date.fromisoformat(ate_ant) + timedelta(days=1)) if ate_ant else (ref - timedelta(days=7))
         semanas.append({
             "id": wid,
             "ini": ini.isoformat(),
             "fim": wid,
+            "ate": ate,
             "iso": ref.isocalendar()[1],
             "source": hist[wid].get("source"),
         })
+        ate_ant = ate
     return semanas
 
 
@@ -4534,6 +4541,17 @@ def _compute_confirmados_diff(rep: Report):
               f"— {placeholder.get('obs', 'aguardando lançamento na ESTAÇÃO')}")
 
 
+# Semanas que fecharam na SEGUNDA seguinte à sexta, por decisão do Arthur: sexta
+# -> último dia da semana. Natal e Confraternização de 2026 caíram na sexta; o
+# fechamento do Natal rodou em 28/12 e saiu como semana nova (28/12–01/01). Com a
+# entrada aqui ficam 21/12–28/12 e 29/12–04/01. A agenda continua antecipando para
+# quinta (luxor-planejamento-functions); um run na segunda listada substitui o dela.
+SEMANAS_ESTENDIDAS = {
+    "2026-12-25": "2026-12-28",
+    "2027-01-01": "2027-01-04",
+}
+
+
 def sexta_da_semana(d: date) -> date:
     """Sexta-feira da semana de `d` — a chave do snapshot.
 
@@ -4547,7 +4565,14 @@ def sexta_da_semana(d: date) -> date:
 
     Sábado e domingo caem na sexta que acabou de passar (não na seguinte): a
     semana já fechou, um run no fim de semana é atraso, não adiantamento.
+
+    Exceção: SEMANAS_ESTENDIDAS — sexta feriado em que o fechamento ficou para a
+    segunda seguinte. Até essa segunda, o run ainda é da semana que acabou.
     """
+    iso = d.isoformat()
+    for sexta, ate in SEMANAS_ESTENDIDAS.items():
+        if sexta < iso <= ate:
+            return date.fromisoformat(sexta)
     return d + timedelta(days=4 - d.weekday())
 
 

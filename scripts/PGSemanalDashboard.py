@@ -276,7 +276,9 @@ function br(iso){ if(!iso)return""; const p=iso.split("-"); return p[2]+"/"+p[1]
 // A janela de DADOS (w.ini) continua começando no sábado seguinte ao fechamento
 // anterior: o fim de semana entra na semana seguinte — só o rótulo mudou.
 function seg(iso){ const d=new Date(iso+"T00:00:00Z"); d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7)); return d.toISOString().slice(0,10); }
-function rotSemana(w,sep){ return br(seg(w.fim))+sep+br(w.fim); }
+// Semana estendida até a segunda (SEMANAS_ESTENDIDAS): termina em w.ate, e a
+// seguinte começa no dia depois dele (w.ini), não na segunda da semana dela.
+function rotSemana(w,sep){ const s=seg(w.fim), i=(w.ini&&w.ini>s)?w.ini:s; return br(i)+sep+br(w.ate||w.fim); }
 function g(getter){ try{ return getter(snap()); }catch(e){ return null; } }
 function deltaTxt(s){
   // formato +entradas / −saídas. Vem do diff da população (automático); override
@@ -772,7 +774,7 @@ def _pdfs_embrioes(data: dict) -> list:
 
     def _semana_de(d: str) -> str:
         for w in cal:
-            if w.get("ini", "") <= d <= w.get("fim", ""):
+            if w.get("ini", "") <= d <= (w.get("ate") or w.get("fim", "")):
                 return w["id"]
         return d
 
